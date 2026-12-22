@@ -2711,7 +2711,9 @@ local function BuildSettingsPage(forWindow)
         or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version")) or ""
     local ver = page:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     ver:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 8, 2)
-    ver:SetText("v" .. version)
+    -- (the packager writes the release's tag in; a copy straight from the repo says "dev")
+    if version == "" or version:find("@", 1, true) then version = "dev" else version = "v" .. version:gsub("^v", "") end
+    ver:SetText(version)
     local blurb = Label(page, "A pet frame for hunters whose pet thinks out loud: hunger, healing, level ups, loyalty and chatter.", "GameFontHighlight", 94, -46)
     blurb:SetWidth(520)
 

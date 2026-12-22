@@ -13,10 +13,11 @@
 # pictures for the README (not part of the addon)
 !/docs/
 
-# repo housekeeping, and the CurseForge packager's settings
+# repo housekeeping, the CurseForge packager's settings, and the GitHub release workflow
 !/.gitignore
 !/.gitattributes
 !/.pkgmeta
+!/.github/
 
 # never, even inside the addon folders
 .DS_Store

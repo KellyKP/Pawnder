@@ -1,0 +1,33 @@
+# GitHub Releases for Pawnder.
+#
+# CurseForge builds and uploads Pawnder itself (its packager, through the repo's webhook).
+# This workflow only adds the same release to GitHub's Releases page: when you push a tag,
+# it packages the addon with the BigWigs packager (it reads the same .pkgmeta as CurseForge,
+# so the zip matches) and attaches the zip to a GitHub release, with CHANGELOG.md as its notes.
+#
+# No CurseForge key is given here on purpose, so this never uploads to CurseForge too.
+#
+# Tag like 1.0.1 (no "v": the tag becomes the version in the TOC). A tag with "alpha" or
+# "beta" in it makes a pre-release here, and an alpha or beta file on CurseForge.
+
+name: GitHub release
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: write   # to create the release and attach the zip
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # (the full history, for the release's details)
+
+      - uses: BigWigsMods/packager@v2

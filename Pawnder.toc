@@ -2,10 +2,11 @@
 ## Title: Pawnder
 ## Notes: Pets that think out loud: a hunter pet frame with thought bubbles, companions with personalities, and Pawboy, a handheld for caring for your companion.
 ## Author: Stellar Kaiju
-## Version: 1.0.0
+## Version: @project-version@
 ## Category: Pets
 ## X-License: MIT
 ## X-Website: https://github.com/KellyKP/Pawnder
+## X-Curse-Project-ID: 1893148
 ## SavedVariables: PawnderDB
 ## SavedVariablesPerCharacter: PawnderCharDB
 ## IconTexture: Interface\AddOns\Pawnder\Media\icon
