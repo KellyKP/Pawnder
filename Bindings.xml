@@ -1,0 +1,8 @@
+<Bindings>
+    <Binding name="PAWNDER_TOGGLE" header="PAWNDER" category="ADDONS">
+        Pawnder_ToggleWindow()
+    </Binding>
+    <Binding name="PAWNDER_PAWBOY" category="ADDONS">
+        Pawnder_TogglePawboy()
+    </Binding>
+</Bindings>

@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# game files are binary
+*.blp binary
+*.tga binary
+*.png binary
+*.ogg binary
+*.ttf binary

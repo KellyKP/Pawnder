@@ -1,0 +1,11 @@
+# CurseForge packager: the repo's top level is the addon folder
+package-as: Pawnder
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - .gitignore
+  - .gitattributes
+  - docs

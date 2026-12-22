@@ -1,0 +1,35 @@
+## Interface: 16001
+## Title: Pawnder
+## Notes: Pets that think out loud: a hunter pet frame with thought bubbles, companions with personalities, and Pawboy, a handheld for caring for your companion.
+## Author: Stellar Kaiju
+## Version: 1.0.0
+## Category: Pets
+## X-License: MIT
+## X-Website: https://github.com/KellyKP/Pawnder
+## SavedVariables: PawnderDB
+## SavedVariablesPerCharacter: PawnderCharDB
+## IconTexture: Interface\AddOns\Pawnder\Media\icon
+## AddonCompartmentFunc: Pawnder_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: Pawnder_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: Pawnder_OnCompartmentLeave
+
+Pawnder_Core.lua
+Pawnder_UI.lua
+Pawnder_Icons.lua
+Pawnder_Lines.lua
+Pawnder_EventLines.lua
+Pawnder_Personality.lua
+Pawnder_Zones.lua
+Pawnder.lua
+Pawnder_Events.lua
+Pawnder_Companions.lua
+Pawnder_Care.lua
+Pawnder_CompanionLife.lua
+Pawnder_Wallet.lua
+Pawnder_Social.lua
+Pawnder_Window.lua
+Pawnder_Designs.lua
+Pawnder_ShopArt.lua
+Pawnder_Widget.lua
+Pawnder_Voice.lua
+Pawnder_Shop.lua

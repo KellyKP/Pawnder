@@ -1,0 +1,33 @@
+# Only the addon itself goes to GitHub: everything is ignored unless listed below.
+/*
+
+# the addon
+!/Pawnder.toc
+!/*.lua
+!/Bindings.xml
+!/Media/
+!/README.md
+!/CHANGELOG.md
+!/LICENSE
+
+# pictures for the README (not part of the addon)
+!/docs/
+
+# repo housekeeping, and the CurseForge packager's settings
+!/.gitignore
+!/.gitattributes
+!/.pkgmeta
+
+# never, even inside the addon folders
+.DS_Store
+Thumbs.db
+desktop.ini
+*.psd
+*.kra
+*.xcf
+*.tmp
+*.bak
+*~
+
+# (stays local: art/ source sheets, tools/ build and test scripts,
+#  brainstorming/ notes and plans, and _incoming/ syncs and old media)
