@@ -323,7 +323,7 @@ local function Voice(text, trait)
         if v.tags and math.random() < 0.3 then
             local inner = text:sub(2, -2)
             local body, punct = inner:match("^(.-)([%.!?]*)$")
-            if body and body ~= "" and not body:find(",[^,]*$") then
+            if body and body ~= "" and not body:find(",[^,]*$") and not body:find("[%.!?] ") then
                 return "*" .. body .. Pick(v.tags) .. (punct ~= "" and punct or "") .. "*"
             end
         end

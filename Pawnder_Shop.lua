@@ -1970,6 +1970,11 @@ Menu("settings", {
             { kind = "choice", label = "QUIET", get = function() return W.Set("quiet") end, values = function() return W.QUIET_ORDER end,
               set = function(v) W.Set("quiet", v) end },
             { kind = "link", label = "ALARMS", go = function() Go("alarms") end },
+            -- needs hold still in these (the same switch as in Pawnder's settings)
+            { kind = "section", label = "CONTEXTUAL PAUSE" },
+            { kind = "toggle", label = "PAUSE NEEDS", get = function() return db.pauseNeeds or false end, set = function(v) NS.care.Tick(); db.pauseNeeds = v end },
+            { kind = "info", label = "WHEN AFK OR IN A" },
+            { kind = "info", label = "DUNGEON OR RAID" },
             { kind = "section", label = "FUN" },
             { kind = "choice", label = "TEXT", get = function() return W.Set("text") end, values = function() return { "slow", "normal", "fast" } end,
               set = function(v) W.Set("text", v) end },
@@ -2340,6 +2345,97 @@ for n in pairs(SHOP_FAMILY) do
         C_Timer.After(0, function()
             if not (pawboy and pawboy.screen and SHOP_FAMILY[pawboy.screen.name]) then MusicStop() end
         end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- PAWSED!: while needs are paused (Contextual pause), the home screen goes dark and the word
+-- floats in the middle, its letters bobbing in a wave, until the pause ends. Meanwhile Pawboy's
+-- buttons do nothing, except B, which still puts it back in your bag.
+-- It waits for the boot screen, the shop and Breanni's tour. Art: Media/pb_pawsed.
+---------------------------------------------------------------------------
+do
+    local P = { up = false }
+    NS.pawboyPawsed = P
+    local LETTERS, UNIT, GAP = 7, 1 / 2.4, 2.25 -- (the art has 2.4 pixels to a grid pixel; letters overlap by GAP)
+    local FADE_IN, FADE_OUT, LOOP, BOB = 0.3, 0.2, 2.16, 4.5
+    local TWINKLE = { { 22, 36, "gold", 0 }, { 172, 30, "pink", 0.3 }, { 38, 104, "blue", 0.55 },
+                      { 160, 108, "violet", 0.8 }, { 98, 26, "gold", 0.65 }, { 120, 116, "pink", 0.15 } }
+    local pb, host, grid
+    local letters, stars = {}, {}
+    local function Paused() return NS.care and NS.care.Paused and NS.care.Paused() ~= nil end
+    local function Wanted()
+        return pb:IsShown() and not pb.screen and not pb.screenDark
+            and not (NS.pawboyTour.Active() or NS.pawboyTour.Want())
+            and C and C.Current() ~= nil and NS.care.Pace() ~= "off" and Paused()
+    end
+    local function Draw()
+        local t = Motion() and GetTime() / LOOP or nil -- (reduced motion: it just sits there)
+        for i, l in ipairs(letters) do
+            local dy = t and math.sin((t - (i - 1) * 0.1) * 2 * math.pi) * BOB or 0
+            Pos(l.tex, grid, l.x, (SH - l.h) / 2 + dy, l.w, l.h)
+        end
+        for i, s in ipairs(TWINKLE) do
+            local v = t and math.sin((t + s[4]) * 2 * math.pi) or 1
+            local size = v < 0 and 0 or (v < 0.5 and 1 or 2)
+            if size > 0 then
+                SetArt(stars[i], "boot_sp_" .. s[3] .. size)
+                Pos(stars[i], grid, s[1] - size * 1.5, s[2] - size * 1.5, size * 3 + 1.5, size * 3 + 1.5)
+            end
+            stars[i]:SetShown(size > 0)
+        end
+    end
+    local function Build()
+        host = CreateFrame("Frame", nil, pb.lcd)
+        host:SetAllPoints()
+        host:SetFrameLevel(pb.host:GetFrameLevel()) -- (over the home screen and the pet, under the case and the tour)
+        host:EnableMouse(true) -- (clicks stop here)
+        if host.SetClipsChildren then host:SetClipsChildren(true) end
+        host:Hide()
+        local dark = host:CreateTexture(nil, "BACKGROUND")
+        dark:SetAllPoints(); dark:SetColorTexture(0.08, 0.04, 0.13, 0.76)
+        grid = CreateFrame("Frame", nil, host)
+        grid:SetSize(SW, SH)
+        local total = 0
+        for i = 1, LETTERS do
+            local tex = grid:CreateTexture(nil, "ARTWORK", nil, i % 2 == 0 and 2 or 1)
+            local a = SetArt(tex, "pawsed_" .. i)
+            local w, h = a and a[6] * UNIT or 20, a and a[7] * UNIT or 26
+            letters[i] = { tex = tex, x = total, w = w, h = h }
+            total = total + w - GAP
+        end
+        local left = (SW - (total + GAP)) / 2
+        for _, l in ipairs(letters) do l.x = l.x + left end
+        for i = 1, #TWINKLE do stars[i] = grid:CreateTexture(nil, "ARTWORK", nil, 0) end
+        host:SetScript("OnUpdate", function(_, dt)
+            if pb.screen or NS.pawboyTour.Active() then P.up = false; host:Hide() return end -- (something else has the screen)
+            local a = host:GetAlpha() + (P.up and dt / FADE_IN or -dt / FADE_OUT)
+            if a <= 0 then host:Hide() return end
+            host:SetAlpha(math.min(1, a))
+            Draw()
+        end)
+    end
+    local function Show(on)
+        if P.up == on then return end
+        P.up = on
+        if on then
+            if not host then Build() end
+            -- (the grid is the size of the other screens' on this Pawboy)
+            grid:SetScale(pb.grid:GetScale())
+            grid:ClearAllPoints(); grid:SetPoint(pb.grid:GetPoint(1))
+            if not host:IsShown() then host:SetAlpha(0.01); host:Show() end
+            Draw()
+        elseif pb.pending and not pb.screen then -- (a reminder that came in meanwhile)
+            local p = pb.pending
+            pb.pending = false
+            pb.Say(p[1], p[2])
+        end
+    end
+    function P.Active() return P.up end
+    -- once a second while Pawboy's out, and whenever its screen changes
+    function P.Sync(pawb)
+        pb = pawb
+        Show(Wanted() and true or false)
     end
 end
 

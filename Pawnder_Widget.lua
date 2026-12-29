@@ -82,8 +82,7 @@ end
 local FACES = NS.moods.faces
 
 local widget, Refresh
--- moved in the game's Edit Mode, like the other frames (or by dragging, unlocked, without it)
-local HAS_EDIT = EditModeManagerFrame ~= nil
+-- moved in the game's Edit Mode, like the other frames (or Shift-dragged any time)
 local editing = false
 
 -- where it starts: left side, just above the chat window
@@ -244,6 +243,15 @@ local function Build()
         SetLine(m[3])
         f.moodWord, f.moodKey = m[2], key -- (the word, for the tooltip)
     end
+    -- a pause badge on the top right corner while its needs are paused (Contextual pause)
+    local badge = over:CreateTexture(nil, "OVERLAY", nil, 3)
+    badge:SetSize(20, 20); badge:SetPoint("CENTER", f, "TOPRIGHT", -13, -11)
+    do
+        local a = NS.SHOP_ART and NS.SHOP_ART.pawsed_badge
+        if a then badge:SetTexture(MEDIA .. a[1]); badge:SetTexCoord(a[2], a[3], a[4], a[5]) end
+    end
+    badge:Hide()
+    f.pauseBadge = badge
 
     -- put on a theme: the art, the portrait window, and the text where its lines are
     local function ApplyTheme(id)
@@ -331,7 +339,6 @@ local function Build()
         local n = C.Current()
         local c = n and C.Get(n)
         local show = db and db.widgetShow and not db.careOff and (c or editing)
-        if editing then f.editBox:Show() else f.editBox:Hide() end
         if not show then
             if f:IsShown() then f:Hide() end
             return
@@ -359,6 +366,7 @@ local function Build()
             Portrait(MEDIA .. "paw")
             for _, set in pairs(ring) do set(100) end
             face:Show(); moodLine:Show()
+            badge:Hide()
             return
         end
         local k = CARE and CARE.Care(c)
@@ -367,6 +375,7 @@ local function Build()
         -- which face: Pawnder's mood, made finer by how its needs stand (the core decides)
         local recent = (GetTime() < cheeredUntil and "cheered") or (GetTime() < playedUntil and "played") or nil
         SetName(C.Display(n)); SetMood(NS.moods.Face(m, k, recent))
+        badge:SetShown(not paceOff and CARE.Paused() ~= nil)
         face:SetShown(not paceOff); moodLine:SetShown(not paceOff); linePill:SetShown(not paceOff)
         for need, set in pairs(ring) do set(paceOff and 0 or (k and k[need] or 0)) end
 
@@ -386,31 +395,34 @@ local function Build()
         if bubble:IsShown() and (GetTime() >= hideAt or pawboyOpen) then bubble:Hide() end
     end
 
-    ---------------------------------------------------------------------------
-    -- Edit Mode look: a blue box with its name, like the game's own frames
-    local eb = CreateFrame("Frame", nil, f)
-    eb:SetPoint("TOPLEFT", -4, 4); eb:SetPoint("BOTTOMRIGHT", 4, -4)
-    eb:SetFrameLevel(L + 12)
-    Box(eb, { 0.25, 0.55, 0.95, 0.18 }, { 0.35, 0.65, 1, 1 }, 2)
-    function eb.SetSelected(on) -- (blue in Edit Mode; yellow while its settings are open, like Blizzard's)
-        if on then Box(eb, { 1, 0.82, 0, 0.16 }, { 1, 0.85, 0.1, 1 }, 2) else Box(eb, { 0.25, 0.55, 0.95, 0.18 }, { 0.35, 0.65, 1, 1 }, 2) end
-    end
-    local ebText = eb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ebText:SetPoint("BOTTOM", eb, "TOP", 0, 2)
-    ebText:SetText("Companion Frame")
-    eb:Hide()
-    f.editBox = eb
-
-    -- moving it: in Edit Mode; or hold Shift and drag, any time you're out of combat (locked or not)
-    local function CanMove()
-        if InCombatLockdown and InCombatLockdown() and not editing then return false end
-        return editing or (IsShiftKeyDown and IsShiftKeyDown()) or (not HAS_EDIT and not DB().widgetLocked)
-    end
-    f:SetScript("OnDragStart", function(self) if CanMove() then self:StartMoving() end end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local p, _, rp, x, y = self:GetPoint()
+    -- moving it: in Edit Mode (LibEditMode does that); or hold Shift and drag, any time you're out of combat
+    function f.SavePlace()
+        local p, _, rp, x, y = f:GetPoint()
         DB().widgetPos = { p, rp, x, y }
+        if NS.edit then NS.edit.Save("companion", DB().widgetPos) end
+    end
+    function f.Place()
+        local pos = DB().widgetPos
+        f:ClearAllPoints()
+        if type(pos) == "table" and pos[1] then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+        else DefaultPoint(f) end
+    end
+    function f.Layer()
+        local want = DB().widgetLayer
+        f:SetFrameStrata(NS.edit and NS.edit.IsLayer(want) and want or "MEDIUM")
+    end
+    local dragging = false
+    f:SetScript("OnDragStart", function(self)
+        if editing or (InCombatLockdown and InCombatLockdown()) or not (IsShiftKeyDown and IsShiftKeyDown()) then return end
+        self:SetMovable(true) -- (leaving Edit Mode turns this off)
+        dragging = true
+        self:StartMoving()
+    end)
+    f:SetScript("OnDragStop", function(self)
+        if not dragging then return end
+        dragging = false
+        self:StopMovingOrSizing()
+        f.SavePlace()
     end)
 
     -- its right-click menu: the UI kit's, with the Pawnder header (tinted like your Pawboy)
@@ -430,15 +442,12 @@ local function Build()
             { "tag", "Rename...", function() C.AskRename(n) end },
             { "lock", "Hide Companion Frame", Then(function() db.widgetShow = false; A.Print("Companion Frame hidden. /pawnder widget to show it again.") end) },
         }
-        if not HAS_EDIT then
-            table.insert(list, #list, { "lock", db.widgetLocked and "Unlock Companion Frame" or "Lock Companion Frame", function() db.widgetLocked = not db.widgetLocked end })
-        end
         if not CARE or CARE.Pace() == "off" then for _ = 1, 5 do table.remove(list, 1) end end
         menu:Open(C.Display(n), list)
     end
 
     f:SetScript("OnClick", function(_, button)
-        if editing then if hooks.widgetEditSelect then hooks.widgetEditSelect(true) end return end
+        if editing then return end
         if button == "RightButton" then OpenMenu()
         elseif hooks.togglePawboy then hooks.togglePawboy() end
     end)
@@ -448,19 +457,16 @@ local function Build()
         GameTooltip:SetText(cur and C.Display(cur) or "Companion", 1, 0.82, 0)
         if cur and C.Nick(cur) then GameTooltip:AddLine(cur, 0.7, 0.7, 0.7) end -- (its own name, under the nickname)
         if f.moodWord then GameTooltip:AddLine(f.moodWord, 0.85, 0.8, 1) end
+        local why = f.pauseBadge:IsShown() and CARE and CARE.Paused()
+        if why then GameTooltip:AddLine("Pawsed! Its needs hold still while you're " .. why .. ".", 0.77, 0.6, 1, true) end
         GameTooltip:AddLine("Click: Pawboy. Right-click: look after it.", 1, 1, 1, true)
-        if editing or (not HAS_EDIT and not DB().widgetLocked) then GameTooltip:AddLine("Drag to move.", 0.7, 0.7, 0.7)
-        else GameTooltip:AddLine("Shift-drag to move.", 0.7, 0.7, 0.7) end
+        GameTooltip:AddLine("Shift-drag to move.", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    -- where it lives
-    local pos = DB().widgetPos
-    f:ClearAllPoints()
-    if type(pos) == "table" and pos[1] then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
-    else DefaultPoint(f) end
-
+    f.Place(); f.Layer()
+    if hooks.widgetBuilt then hooks.widgetBuilt(f) end -- (joins Edit Mode)
     return f
 end
 
@@ -468,6 +474,8 @@ end
 ---------------------------------------------------------------------------
 local function Update() if Build() and Refresh then pcall(Refresh) end end
 hooks.widgetChanged = Update
+-- (settings were reset: back to its usual place and layer)
+hooks.widgetReset = function() if widget then widget.Place(); widget.Layer() end end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do pcall(ev.RegisterEvent, ev, e) end
@@ -480,112 +488,49 @@ ev:SetScript("OnEvent", function(_, e)
     Update()
 end)
 
--- Edit Mode: show it (even with no companion out) so it can be moved. Like Blizzard's frames,
--- click it there to open its settings: which theme it wears and how big it is.
-local panel, Select
-local function BuildPanel()
-    if panel then return end
-    local K = NS.kit
-    panel = K.Panel("PawnderCompanionEditPanel", 240, 186, "Companion Frame")
-    local body = panel.body
-    -- theme: Match Pawboy, or any design you own
-    K.Label(body, 14, -10, "Theme", 10)
-    local themeName = NS.uiFont(body:CreateFontString(nil, "OVERLAY"), 12, { 1, 1, 1 })
-    themeName:SetPoint("TOP", 0, -28); themeName:SetWidth(150); themeName:SetWordWrap(false)
-    local themeSub = NS.uiFont(body:CreateFontString(nil, "OVERLAY"), 9.5, NS.ui.dim)
-    themeSub:SetPoint("TOP", themeName, "BOTTOM", 0, -3); themeSub:SetWidth(180); themeSub:SetWordWrap(false)
-    local function Choices()
-        local list = { "auto" }
-        for _, id in ipairs(THEME_ORDER) do if Owned(id) then list[#list + 1] = id end end
-        return list
-    end
-    local function NameOf(id)
-        if id == "auto" then return "Match Pawboy" end
-        for _, d in ipairs(NS.wallet and NS.wallet.DESIGNS or {}) do if d[1] == id then return d[2] end end
-        return id
-    end
-    local sizeLabel = K.Label(body, 14, -70, "", 10)
-    local slider
-    local function RefreshPanel()
-        local db = DB()
-        local pick = db.widgetTheme or "auto"
-        if pick ~= "auto" and not Owned(pick) then pick = "auto" end
-        themeName:SetText(NameOf(pick))
-        themeSub:SetText(pick == "auto" and ("Now: " .. NameOf(ThemeWanted())) or "")
-        slider:SetValue(tonumber(db.widgetScale) or 1)
-    end
-    local function Step(dir)
-        local list, db = Choices(), DB()
-        local cur = db.widgetTheme or "auto"
-        local at = 1
-        for i, id in ipairs(list) do if id == cur then at = i end end
-        db.widgetTheme = list[(at - 1 + dir) % #list + 1]
-        if hooks.widgetChanged then hooks.widgetChanged() end
-        RefreshPanel()
-    end
-    K.Button(body, "<", 28, false, function() Step(-1) end):SetPoint("TOPLEFT", 14, -30)
-    K.Button(body, ">", 28, false, function() Step(1) end):SetPoint("TOPRIGHT", -14, -30)
-    -- size
-    slider = K.Slider(body, 212, 0.5, 2, 0.05, function(_, v)
-        sizeLabel:SetText(("Size: %d%%"):format(math.floor(v * 100 + 0.5)))
-        local db = DB()
-        if db and math.abs((tonumber(db.widgetScale) or 1) - v) > 0.001 then
-            db.widgetScale = v
-            if widget then widget:SetScale(v) end
-        end
-    end)
-    slider:SetPoint("TOPLEFT", 14, -88)
-    K.Button(body, "Done", 84, true, function() Select(false) end):SetPoint("BOTTOM", panel, "BOTTOM", 0, 14)
-    panel.Refresh = RefreshPanel
-end
-Select = function(on)
-    if on and not editing then return end
-    BuildPanel()
-    local eb = widget and widget.editBox
-    if on then
-        panel.Refresh()
-        if not panel:IsShown() and widget then
-            panel:ClearAllPoints()
-            local r, t = widget:GetRight(), widget:GetTop()
-            local k = widget:GetEffectiveScale() / UIParent:GetEffectiveScale()
-            if r and t and r * k + 250 < UIParent:GetWidth() then panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", r * k + 16, t * k)
-            else panel:SetPoint("CENTER", UIParent, "CENTER", 0, 100) end
-        end
-        panel:Show()
-        if hooks.editSelect then pcall(hooks.editSelect, "companion") end
-    else
-        panel:Hide()
-    end
-    if eb and eb.SetSelected then eb.SetSelected(on) end
-end
-hooks.widgetEditSelect = function(on) Select(on) end
--- only one frame's settings at a time: the pet frame's, Blizzard's or ours
+-- Edit Mode: it shows there even with no companion out, so it can be placed. Click it for its
+-- settings: which theme it wears, how big it is and which layer it's on.
 do
-    local prev = hooks.editSelect
-    hooks.editSelect = function(who)
-        if prev then pcall(prev, who) end
-        if who ~= "companion" and panel and panel:IsShown() then Select(false) end
-    end
-    if EditModeManagerFrame and hooksecurefunc then
-        pcall(hooksecurefunc, EditModeManagerFrame, "SelectSystem", function() if panel and panel:IsShown() then Select(false) end end)
-    end
-end
-do
-    local function Enter() editing = true; Update() end
-    local function Exit()
-        editing = false
-        if panel then Select(false) end
-        if widget then
-            widget:StopMovingOrSizing()
+    local E = NS.edit
+    -- which theme: Pawnder's own menu, with a paw by the one it's wearing
+    local themeMenu
+    local function ThemeMenu()
+        themeMenu = themeMenu or NS.kit.Menu("PawnderThemeMenu")
+        local pick = DB().widgetTheme or "auto"
+        if not Owned(pick) then pick = "auto" end
+        local names = { auto = "Match Pawboy" }
+        for _, d in ipairs(NS.wallet and NS.wallet.DESIGNS or {}) do names[d[1]] = d[2] end
+        local list = {}
+        local function Row(id)
+            list[#list + 1] = { id == pick and "paw_focus" or nil, names[id] or id, function() DB().widgetTheme = id; Update() end }
         end
-        Update()
+        Row("auto")
+        for _, id in ipairs(THEME_ORDER) do if Owned(id) then Row(id) end end
+        themeMenu:Open("Theme", list)
     end
-    if EventRegistry and EventRegistry.RegisterCallback then
-        pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Enter", Enter, "PawnderWidget")
-        pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", Exit, "PawnderWidget")
-    elseif EditModeManagerFrame and hooksecurefunc then
-        pcall(hooksecurefunc, EditModeManagerFrame, "EnterEditMode", Enter)
-        pcall(hooksecurefunc, EditModeManagerFrame, "ExitEditMode", Exit)
+    hooks.widgetBuilt = function(f)
+        if not E or not E.lib then return end
+        -- "Reset position": just above the chat window, worked out in its own units
+        local s = f:GetEffectiveScale() or 1
+        local x, y = 20, 270
+        if ChatFrame1 and ChatFrame1.GetLeft and ChatFrame1:GetLeft() and ChatFrame1:GetTop() and s > 0 then
+            local cs = ChatFrame1:GetEffectiveScale() / s
+            x, y = ChatFrame1:GetLeft() * cs - 4, ChatFrame1:GetTop() * cs + 40
+        end
+        E.Add("companion", f, { name = "Companion Frame", default = { point = "BOTTOMLEFT", x = x, y = y },
+            get = function() return DB().widgetPos end,
+            load = function(place) DB().widgetPos = place; f.Place() end,
+            moved = function() f.SavePlace() end,
+            settings = {
+                E.Percent("Size", function() return tonumber(DB().widgetScale) or 1 end,
+                    function(v) DB().widgetScale = v; f:SetScale(v) end),
+                E.Layer("MEDIUM",
+                    function() return DB().widgetLayer or "MEDIUM" end, function(v) DB().widgetLayer = v; f.Layer() end),
+            }, buttons = { { text = "Choose theme...", click = ThemeMenu } } })
+    end
+    if E then
+        E.On("enter", function() editing = true; Update() end)
+        E.On("exit", function() editing = false; Update() end)
     end
 end
 
@@ -597,7 +542,7 @@ do
     hooks.companionGone = function(...) if prevGone then prevGone(...) end; C_Timer.After(0.5, Update) end
 end
 
--- /pawnder widget [on|off|lock|unlock|reset|2d|3d|thoughts on|off|scale <0.5-2>]
+-- /pawnder widget [on|off|reset|thoughts on|off|scale <0.5-2>]
 do
     local prev = hooks.slash
     hooks.slash = function(cmd, arg)
@@ -622,23 +567,21 @@ do
         if arg == "" then db.widgetShow = not db.widgetShow
         elseif arg == "on" or arg == "show" then db.widgetShow = true
         elseif arg == "off" or arg == "hide" then db.widgetShow = false
-        elseif arg == "lock" then db.widgetLocked = true
-        elseif arg == "unlock" then db.widgetLocked = false
         elseif arg == "thoughts on" then db.widgetThoughts = true
         elseif arg == "thoughts off" then db.widgetThoughts = false
         elseif arg == "reset" then
-            db.widgetPos, db.widgetScale = nil, 1
-            if widget then DefaultPoint(widget) end
+            db.widgetPos, db.widgetScale, db.widgetLayer = nil, 1, nil
+            if NS.edit then NS.edit.Save("companion", nil) end
+            if widget then widget.Place(); widget.Layer() end
         elseif arg:match("^scale") then
             local v = tonumber(arg:match("^scale%s+([%d%.]+)"))
             if v then db.widgetScale = math.max(0.5, math.min(2, v)) end
         else
             A.Print("usage: /pawnder widget [on | off | reset | thoughts on | thoughts off | scale <0.5-2>]"
-                .. (HAS_EDIT and "  (move it in Edit Mode)" or "  [lock | unlock]"))
+                .. "  (move it in Edit Mode, or hold Shift and drag)")
             return true
         end
-        A.Print(("Companion Frame: %s%s."):format(db.widgetShow and "shown" or "hidden",
-            (not HAS_EDIT and db.widgetLocked) and ", locked" or ""))
+        A.Print(("Companion Frame: %s."):format(db.widgetShow and "shown" or "hidden"))
         Update()
         return true
     end
@@ -716,7 +659,7 @@ local function BuildPawboy()
         DB().pawboyPos = { p, rp, x, y }
     end)
     f:Hide()
-    if UISpecialFrames then table.insert(UISpecialFrames, "PawnderPawboy") end
+    NS.kit.Esc(f)
     local L = f:GetFrameLevel() or 1
 
     -- the screen sits behind the case; the case's window shows it (and rounds its corners)
@@ -1594,6 +1537,7 @@ local function BuildPawboy()
     local function Move(dir)
         Press(pad, "pad_" .. dir:lower(), "pad")
         if NS.pawboyTour and NS.pawboyTour.Active() then NS.pawboyTour.Input(dir) return end -- (Breanni's tour has the buttons)
+        if NS.pawboyPawsed and NS.pawboyPawsed.Active() then Chirp("nope") return end -- (PAWSED!: only B does anything)
         if f.screen then f.screen.Input(dir) return end
         -- up from the menu picks the pet, down goes back to it; past either end it says no
         -- (the same sound as a faded button)
@@ -1622,6 +1566,7 @@ local function BuildPawboy()
     local function PressA()
         Press(aTex, "a_down", "a")
         if NS.pawboyTour and NS.pawboyTour.Active() then NS.pawboyTour.Input("A") return end -- (Breanni's tour has the buttons)
+        if NS.pawboyPawsed and NS.pawboyPawsed.Active() then Chirp("nope") return end -- (PAWSED!: only B does anything)
         if f.screen then f.screen.Input("A") return end
         if onPet then PetIt() return end
         Do(sel)
@@ -1773,7 +1718,7 @@ local function BuildPawboy()
 
     -- notes from Pawboy (reminders, the daily bonus, alarms) in the thought bubble
     function f.Say(text, kind)
-        if f.screen then f.pending = { text, kind } return end
+        if f.screen or (NS.pawboyPawsed and NS.pawboyPawsed.Active()) then f.pending = { text, kind } return end
         SetLine(text)
         lineUntil = GetTime() + NS.msg.Hold(kind) -- (short: the bubble covers the meters; alarms stay longer)
     end
@@ -1804,6 +1749,7 @@ local function BuildPawboy()
 
     PRefresh = function()
         if not f:IsShown() then return end
+        if NS.pawboyPawsed then pcall(NS.pawboyPawsed.Sync, f) end
         if f.screen then
             if f.screen.Refresh then pcall(f.screen.Refresh) end
             return

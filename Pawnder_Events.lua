@@ -181,7 +181,7 @@ local E = {
         lines = { "*growls quietly at %x.*", "*keeps %p between itself and %x.*", "*watches %x very carefully.*" } },
     -- memory ---------------------------------------------------------------
     grudge = { group = "memory", chance = 1, cd = 300, important = true, icons = { "m_anger", "m_fire" },
-        lines = { "*growls low at the %x. {He} remembers.*", "*stares at the %x. {He} hasn't forgotten.*" } },
+        lines = { "*growls low at %x. {He} remembers.*", "*stares at %x. {He} hasn't forgotten.*" } },
     missed = { group = "memory", chance = 1, cd = 60, important = true, icons = { "m_twohearts", "m_pawheart" },
         wary = { "*sniffs %p, as if {he} has forgotten {pthem}.*" },
         devoted = { "*knocks %p flat with joy.*", "*cries and wags and cries some more.*" },
@@ -303,13 +303,33 @@ local function Kind(unit)
 end
 local function Plural(k)
     if not k then return "them" end
+    if k:find("[Ww]olf$") then return k:sub(1, -2) .. "ves" end
     if k:find("[sx]$") then return k .. "es" end
     if k:find("[^aeiou]y$") then return k:sub(1, -2) .. "ies" end
     return k .. "s"
 end
 
+-- 1.0.0 held grudges against whole kinds of creature ("Humanoids"). Those can't be narrowed down
+-- afterwards, so they're let go (and the moment that announced them); new ones go in s.foes.
+local cleaned
+local function DropOldGrudges(pets)
+    if cleaned == pets then return end
+    cleaned = pets
+    for _, char in pairs(pets) do
+        for _, s in pairs(char) do
+            if type(s) == "table" and s.grudges then
+                s.grudges = nil
+                for i = #(s.moments or {}), 1, -1 do
+                    if tostring(s.moments[i].text):find("^Started holding a grudge") then table.remove(s.moments, i) end
+                end
+            end
+        end
+    end
+end
+
 local function Stats(name)
     local db = DB()
+    if db and db.pets then DropOldGrudges(db.pets) end
     name = name or Str(UnitName("pet")) or lastPet
     if not db or not name then return nil end
     db.pets = db.pets or {}
@@ -318,7 +338,7 @@ local function Stats(name)
     local s = db.pets[char][name]
     if not s then
         s = { since = time(), fights = 0, kills = 0, deaths = 0, feeds = 0, revives = 0, bosses = 0,
-              zones = {}, killTypes = {}, grudges = {}, milestones = {} }
+              zones = {}, killTypes = {}, foes = {}, milestones = {} }
         db.pets[char][name] = s
         s.moments = { { t = s.since, icon = "m_pawheart", text = "Started adventuring with you" } }
         s.gender = math.random() < 0.5 and "male" or "female"
@@ -410,6 +430,13 @@ local function GrudgeAt(s)
     local t = PERS and s and s.personality and PERS.traits[s.personality]
     return t and t.grudgeAt or 3
 end
+-- who it holds a grudge against, by name
+local function Grudges(s)
+    local g = {}
+    for who, n in pairs(s.foes or {}) do if n >= GrudgeAt(s) then g[#g + 1] = who end end
+    table.sort(g)
+    return g
+end
 hooks.favAsk = function()
     local _, k = Personality()
     return k == "foodie" and 0.75 or 0.4
@@ -425,7 +452,7 @@ hooks.voice = function(text)
             local tag = Pick(v.tags)
             local inner = text:sub(2, -2)
             local body, punct = inner:match("^(.-)([%.!?]*)$")
-            if body and body ~= "" and not body:find(",[^,]*$") then
+            if body and body ~= "" and not body:find(",[^,]*$") and not body:find("[%.!?] ") then
                 return "*" .. body .. tag .. (punct ~= "" and punct or "") .. "*"
             end
         end
@@ -535,8 +562,7 @@ local function StatsLines()
     end
     local prey, n = Top(s.killTypes)
     if prey then out[#out + 1] = ("Hunts %s most (%d)."):format(Plural(prey), n) end
-    local g = {}
-    for k, v in pairs(s.grudges) do if v >= GrudgeAt(s) then g[#g + 1] = Plural(k) end end
+    local g = Grudges(s)
     if #g > 0 then out[#out + 1] = "Holds a grudge against " .. table.concat(g, ", ") .. "." end
     return out
 end
@@ -731,10 +757,11 @@ local PUB_STALE, PUB_GAP, PUB_MAX = 20, 4, 3
 
 local catcher = CreateFrame("Frame", "PawnderKeyCatcher", UIParent)
 local catcherReady = false
+catcher:Hide() -- (hidden until keys pass through it: after a /reload mid-fight it would swallow them all)
 local function SetupCatcher()
     if catcherReady or InCombatLockdown() then return end
     -- keys still reach your bindings; we only peek at them
-    if pcall(catcher.SetPropagateKeyboardInput, catcher, true) then catcherReady = true end
+    if pcall(catcher.SetPropagateKeyboardInput, catcher, true) then catcherReady = true; catcher:Show() end
 end
 local function UpdateCatcher()
     local db = DB()
@@ -743,6 +770,8 @@ local function UpdateCatcher()
     pcall(catcher.EnableKeyboard, catcher, db and (db.chatChatter == "public" or db.chatReactions == "public") or false)
 end
 hooks.chatMode = UpdateCatcher
+catcher:RegisterEvent("PLAYER_REGEN_ENABLED") -- (set up, or changed, during a fight: do it now)
+catcher:SetScript("OnEvent", function() pcall(UpdateCatcher) end)
 
 local function ChatLocked()
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
@@ -1039,16 +1068,19 @@ end
 
 local function OnPetDied()
     local s = Remember("deaths")
-    local killer
+    local killer, by -- (the gang or the enemy it'll remember; and how to say which one it was)
     for _, u in ipairs({ "pettarget", "target" }) do
-        if not killer and UnitExists(u) and Bool(UnitCanAttack("player", u)) then killer = Kind(u) end
+        if not killer and UnitExists(u) and Bool(UnitCanAttack("player", u)) then
+            killer, by = NS.foes.Who(u), NS.foes.The(u, "a")
+        end
     end
-    Moment(s, "ghost", killer and ("Was killed by a " .. killer:lower()) or "Died in battle")
+    Moment(s, "ghost", by and ("Was killed by " .. by) or "Died in battle")
     if s and killer then
-        s.grudges[killer] = (s.grudges[killer] or 0) + 1
-        if s.grudges[killer] == GrudgeAt(s) then
-            Moment(s, "m_anger", "Started holding a grudge against " .. Plural(killer):lower())
-            A.Print(("%s now holds a grudge against %s."):format(Str(UnitName("pet")) or lastPet or "Your pet", Plural(killer)))
+        s.foes = s.foes or {}
+        s.foes[killer] = (s.foes[killer] or 0) + 1
+        if s.foes[killer] == GrudgeAt(s) then
+            Moment(s, "m_anger", "Holds a grudge against " .. killer)
+            A.Print(("%s now holds a grudge against %s."):format(Str(UnitName("pet")) or lastPet or "Your pet", killer))
         end
     end
 end
@@ -1084,6 +1116,11 @@ local function OnTargetChanged()
         local qk = QuirkMatch("target", tname)
         if qk and not Bool(UnitIsDead("target")) and Say("quirk_" .. qk, { x = tname }) then return end
     end
+    -- someone it holds a grudge against (another player too, if they're the one who did it)
+    if Bool(UnitCanAttack("player", "target")) and not Bool(UnitIsDead("target")) then
+        local s, who = Stats(), NS.foes.Who("target")
+        if s and who and s.foes and (s.foes[who] or 0) >= GrudgeAt(s) and Say("grudge", { x = NS.foes.The("target") }) then return end
+    end
     if Bool(UnitIsPlayer("target")) and not Bool(UnitIsUnit and UnitIsUnit("target", "player")) then
         MaybeGreet(UnitName("target"))
         return
@@ -1091,8 +1128,6 @@ local function OnTargetChanged()
     local name = Str(UnitName("target"))
     if Bool(UnitIsDead("target")) then return end
     if Bool(UnitCanAttack("player", "target")) and not Bool(UnitIsPlayer("target")) then
-        local s, k = Stats(), Kind("target")
-        if s and k and (s.grudges[k] or 0) >= GrudgeAt(s) and Say("grudge", { x = k:lower() }) then return end
         local c = Str(UnitClassification("target"))
         if c == "rare" or c == "rareelite" or c == "worldboss" then Say("rare", { x = name }) return end
     end
@@ -1792,7 +1827,7 @@ local function BuildPersonality(container)
         { "actions", "What you do", "Eating, drinking, fishing, gathering, bandages, mounting, falls, swimming, traps, your hearthstone, stables, trainers, shiny loot, screenshots." },
         { "world", "The world", "New places, dungeons and raids, bosses, rares, critters, towns, dawn and nightfall, holidays." },
         { "social", "Other people", "Players nearby yawning, dancing, laughing or singing, NPCs saying its name, party members dying, other hunters' pets, your companion pet (and getting jealous when you fuss over it). Also other players fussing over your companion." },
-        { "memory", "Its memories", "Grudges against what killed it, fight milestones, missing you after a few days away, noticing when your bond grows, and its favourite food." },
+        { "memory", "Its memories", "Grudges against the gang or enemy that keeps killing it, fight milestones, missing you after a few days away, noticing when your bond grows, and its favourite food." },
     }
     if not hunter then -- what applies to companions
         groups = {
@@ -2242,9 +2277,8 @@ local function BuildPetPage(container)
         Row("place", "Favourite place", place and (place .. (Minutes(mins) and ("  |cff999999" .. Minutes(mins) .. "|r") or "")) or "|cff999999Out exploring|r")
         local prey, kills = Top(s.killTypes)
         Row("prey", "Hunts most", prey and ("%s  |cff999999%d|r"):format(Plural(prey), kills) or "|cff999999Nothing yet|r")
-        local g = {}
-        for k, v in pairs(s.grudges or {}) do if v >= GrudgeAt(s) then g[#g + 1] = Plural(k) end end
-        table.sort(g)
+        local g = Grudges(s)
+        for i, who in ipairs(g) do g[i] = who:gsub("^the ", "") end -- (short, for the card)
         Row("grudge", "Grudge against", #g > 0 and Short(g, 2) or "|cff999999Nobody. Yet.|r")
         local fr = {}
         if hooks.topFriends then fr = hooks.topFriends(s, 3) end

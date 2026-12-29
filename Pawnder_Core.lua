@@ -241,3 +241,69 @@ msg.Color = function(text)
     colorIn, colorOut, colorKey = rawText, out, key
     return out
 end
+
+---------------------------------------------------------------------------
+-- Who a pet holds a grudge against: one gang, tribe or clan ("the Defias Brotherhood"),
+-- or one enemy by name ("Timber Wolf", "Hogger"). Never a whole kind of creature.
+--   foes.Who(unit)   the key to remember it by (and how it's shown), and its own name
+--   foes.The(unit)   its name inside a sentence: "the Defias Thug", "the Timber Wolf", "Hogger"
+-- Tribes are told by the enemy's name (English clients; elsewhere it goes by the name alone).
+NS.foes = {}
+local foes = NS.foes
+local TRIBES = {
+    ["the Defias Brotherhood"] = { "Defias" }, ["the Syndicate"] = { "Syndicate" },
+    ["the Scarlet Crusade"] = { "Scarlet" }, ["the Twilight's Hammer"] = { "Twilight" },
+    ["the Venture Company"] = { "Venture Co" }, ["the Bloodsail Buccaneers"] = { "Bloodsail" },
+    ["the Southsea pirates"] = { "Southsea" }, ["the Burning Blade"] = { "Burning Blade" },
+}
+local CLANS = { -- "the Riverpaw gnolls" and so on
+    gnolls = { "Riverpaw", "Mosshide", "Rothide", "Shadowhide", "Mudsnout", "Woodpaw" },
+    orcs = { "Blackrock", "Dragonmaw" }, dwarves = { "Dark Iron", "Shadowforge" },
+    trolls = { "Bloodscalp", "Skullsplitter", "Witherbark", "Vilebranch", "Sandfury", "Frostmane", "Smolderthorn",
+               "Firetree", "Winterax", "Hakkari", "Gurubashi", "Atal'ai" },
+    ogres = { "Crushridge", "Boulderfist", "Dustbelcher", "Mosh'Ogg", "Mo'grosh", "Gordunni", "Dreadmaul", "Splinter Fist", "Firegut" },
+    centaurs = { "Kolkar", "Magram", "Gelkis", "Galak", "Maraudine" }, tauren = { "Grimtotem" },
+    quilboar = { "Bristleback", "Razormane", "Razorfen", "Death's Head" },
+    furbolgs = { "Thistlefur", "Foulweald", "Blackwood", "Gnarlpine", "Deadwood", "Winterfall", "Timbermaw" },
+    satyrs = { "Xavian", "Jadefire", "Felmusk" }, murlocs = { "Bluegill", "Greymist", "Mirefin" },
+    naga = { "Wrathtail", "Spitelash", "Strashaz", "Daggerspine", "Stormscale" },
+    harpies = { "Windfury", "Witchwing", "Bloodfury", "Northspring" },
+    kobolds = { "Tunnel Rat" }, troggs = { "Rockjaw", "Stonesplinter", "Stonevault" },
+    worgen = { "Moonrage", "Nightbane" },
+}
+for race, clans in pairs(CLANS) do
+    for _, clan in ipairs(clans) do TRIBES["the " .. clan .. " " .. race] = { clan } end
+end
+-- (animals and totems with a tribe's word in their name aren't in it: a Twilight Runner is just a cat)
+local NOT_FOLK = { Beast = true, Critter = true, Totem = true, ["Non-combat Pet"] = true }
+local function Safe(f, unit)
+    local ok, v = pcall(f, unit)
+    if not ok or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+local function Tribe(unit, name)
+    if Safe(UnitIsPlayer, unit) or NOT_FOLK[Safe(UnitCreatureType, unit) or ""] then return nil end
+    for label, words in pairs(TRIBES) do
+        for _, w in ipairs(words) do
+            if name:sub(1, #w) == w and not name:sub(#w + 1, #w + 1):find("%a") then return label end
+        end
+    end
+end
+foes.Who = function(unit)
+    local name = Safe(UnitName, unit)
+    if type(name) ~= "string" or name == "" then return nil end
+    return Tribe(unit, name) or name, name
+end
+foes.The = function(unit, article)
+    local name = Safe(UnitName, unit)
+    if type(name) ~= "string" or name == "" then return nil end
+    if Safe(UnitIsPlayer, unit) then return name end
+    -- one of many gets "the" (or "a"); a name of its own doesn't: only when we can tell it's one of many
+    local family = Safe(UnitCreatureFamily, unit)
+    local class = Safe(UnitClassification, unit)
+    local own = class == "rare" or class == "rareelite" or class == "worldboss"
+    local many = Tribe(unit, name) or (type(family) == "string" and name:sub(-#family) == family)
+    if own or not many then return name end
+    if article == "a" then return (name:find("^[AEIOU]") and "an " or "a ") .. name end
+    return "the " .. name
+end

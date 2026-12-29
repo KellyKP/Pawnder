@@ -301,7 +301,7 @@ P.traits = {
 -- How each personality changes its relationships:
 -- friendRate: how fast other players become friends (1 = normal)
 -- loyalFriends: once a friend, rudeness only stings half as much
--- grudgeAt: deaths to one kind of creature before it holds a grudge
+-- grudgeAt: deaths to one gang or one enemy (by name) before it holds a grudge
 -- favMin: meals of one food before it picks a favourite
 -- traitChance on events (in Pawnder_Events.lua) covers jealousy and begging
 ---------------------------------------------------------------------------

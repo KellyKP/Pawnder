@@ -1,13 +1,13 @@
 -- Pawnder: the UI kit. One look for everything Pawnder draws outside Pawboy's screen:
 -- the palette, Fredoka text, the soft sounds, rounded boxes, text that shrinks to fit,
 -- and one builder for menus and dialogs (the Companion Frame's menu, the rename box,
--- yes/no questions, the Edit Mode panels). Each panel wears the Pawnder header: a
+-- yes/no questions). Each panel wears the Pawnder header: a
 -- see-through band in the colour of the Pawboy design you carry, with the paw,
 -- "PAWNDER" and its title.
 --   NS.ui        the palette          NS.uiFont(fs, size, col)    NS.uiSound(name)
 --   NS.kit.Box(f, bg, edge, size, radius)   NS.kit.FitText(fs, maxW, from, to, step, font)
 --   NS.kit.Panel(name, w, h, title)  -> a dialog: f.body is where its content goes (below the header)
---   NS.kit.Button / Check / Slider / Label    the pieces to fill one with
+--   NS.kit.Button / Label                     the pieces to fill one with
 --   NS.kit.Menu(name):Open(title, items)      a right-click menu
 --   NS.kit.Ask(title, text, note, onYes)      a yes/no question
 --   NS.kit.Prompt(opts)                       a question with a text box
@@ -309,40 +309,32 @@ function kit.Button(parent, label, w, primary, onClick)
     return b
 end
 
--- a round checkbox with its label
-function kit.Check(parent, label, onClick)
-    local cb = CreateFrame("CheckButton", nil, parent)
-    cb:SetSize(18, 18)
-    Backdrop(cb, { 0.08, 0.05, 0.11, 1 }, { 0.77, 0.65, 0.96, 0.8 }, 1, 9)
-    local tick = cb:CreateTexture(nil, "OVERLAY")
-    tick:SetPoint("TOPLEFT", 4, -4); tick:SetPoint("BOTTOMRIGHT", -4, 4)
-    tick:SetTexture(MEDIA .. "dot"); tick:SetVertexColor(0.77, 0.65, 0.96)
-    cb:SetCheckedTexture(tick)
-    cb.text = UIFont(cb:CreateFontString(nil, "OVERLAY"), 10, UI.text)
-    cb.text:SetPoint("LEFT", cb, "RIGHT", 5, 0)
-    cb.text:SetText(label or "")
-    cb:SetHitRectInsets(0, -((cb.text:GetStringWidth() or 60) + 6), 0, 0)
-    if onClick then cb:SetScript("OnClick", function(self) UISound(self:GetChecked() and "on" or "off"); onClick(self) end) end
-    return cb
+---------------------------------------------------------------------------
+-- Esc closes it (out of combat). Not through the game's own list of windows (UISpecialFrames): with
+-- the controller UI on, an addon's entry there taints the controller code, and the game blames us.
+-- Every other key goes on to the game as usual; how keys pass through can't be changed in combat.
+-- A small frame of its own listens for it: letting keys through lets controller buttons through too,
+-- so on the window itself it would send Pawboy's A and B on to your jump and hotbar.
+---------------------------------------------------------------------------
+local function ArmEsc(ear)
+    if InCombatLockdown() then return end
+    if ear.SetPropagateKeyboardInput then ear:SetPropagateKeyboardInput(true) end
+    ear:EnableKeyboard(true)
+    ear:Show()
 end
-
--- a slider on a rounded track
-function kit.Slider(parent, w, min, max, step, onChange)
-    local s = CreateFrame("Slider", nil, parent)
-    s:SetSize(w, 16)
-    s:SetOrientation("HORIZONTAL"); s:SetMinMaxValues(min, max); s:SetValueStep(step)
-    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
-    -- the track sits under the slider (a child frame would draw over its handle)
-    local track = CreateFrame("Frame", nil, parent)
-    track:SetPoint("LEFT", s, "LEFT"); track:SetPoint("RIGHT", s, "RIGHT"); track:SetHeight(6)
-    track:SetFrameLevel(math.max(0, s:GetFrameLevel() - 1))
-    s:HookScript("OnShow", function() track:Show() end); s:HookScript("OnHide", function() track:Hide() end)
-    Backdrop(track, { 0.2, 0.14, 0.28, 1 }, { 0, 0, 0, 0 }, 1, 8)
-    local thumb = s:CreateTexture(nil, "OVERLAY")
-    thumb:SetTexture(MEDIA .. "dot"); thumb:SetSize(14, 14)
-    s:SetThumbTexture(thumb)
-    if onChange then s:SetScript("OnValueChanged", function(self, v) onChange(self, math.floor(v / step + 0.5) * step) end) end
-    return s
+function kit.Esc(f)
+    local ear = CreateFrame("Frame", nil, f)
+    ear:Hide() -- (hidden until its keys pass through: made in a fight, it would swallow them all)
+    f.escEar = ear
+    ear:RegisterEvent("PLAYER_REGEN_DISABLED"); ear:RegisterEvent("PLAYER_REGEN_ENABLED")
+    ear:SetScript("OnEvent", function(self, e) if e == "PLAYER_REGEN_ENABLED" then ArmEsc(self) else self:Hide() end end)
+    ear:SetScript("OnKeyDown", function(self, key)
+        if key ~= "ESCAPE" or InCombatLockdown() then return end
+        self:SetPropagateKeyboardInput(false) -- (this one's ours: don't open the game menu too)
+        f:Hide()
+        C_Timer.After(0, function() ArmEsc(self) end) -- (or after the fight, if one just began)
+    end)
+    ArmEsc(ear)
 end
 
 ---------------------------------------------------------------------------
@@ -406,7 +398,8 @@ function kit.Menu(name)
     m:SetScript("OnEvent", function(self)
         if self:IsShown() and not self:IsMouseOver() then C_Timer.After(0, function() self:Hide() end) end
     end)
-    if UISpecialFrames then table.insert(UISpecialFrames, name) end
+    m:SetFrameStrata("FULLSCREEN_DIALOG") -- (over whatever it was opened from, Edit Mode's settings too)
+    kit.Esc(m)
     return m
 end
 
@@ -456,7 +449,10 @@ function kit.Prompt(opts)
         prompt.save:SetPoint("BOTTOMLEFT", prompt, "BOTTOMLEFT", 14, 14)
         prompt.reset:SetPoint("LEFT", prompt.save, "RIGHT", 8, 0)
         prompt.cancel:SetPoint("LEFT", prompt.reset, "RIGHT", 8, 0)
-        prompt:HookScript("OnShow", function() eb:SetFocus(); eb:HighlightText() end)
+        -- in a fight your keys are yours: it only types once you click in it
+        prompt:HookScript("OnShow", function() if not InCombatLockdown() then eb:SetFocus(); eb:HighlightText() end end)
+        eb:RegisterEvent("PLAYER_REGEN_DISABLED")
+        eb:SetScript("OnEvent", function(self) self:ClearFocus() end)
     end
     prompt.opts = opts
     prompt:SetTitle(opts.title)

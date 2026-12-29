@@ -12,7 +12,8 @@ Hunters get a new pet frame whose portrait pops thought bubbles when your pet is
 <p align="center"><img src="docs/banner_hunter.png" alt="Your hunter pet" width="100%"></p>
 
 - **A pet frame that thinks.** It shows portrait, level, family, health, focus, XP, happiness, loyalty, training points and diet, and thought bubbles pop out of the portrait. Hover it for details; left-click targets your pet, right-click opens its menu.
-- **Three styles** (Full, Mini, Portrait) and **three looks** (Pawnder, Modern, Blizzard). Move it, resize it and pick its tooltip lines in Edit Mode (click the frame there to open its settings).
+- **Three styles** (Full, Mini, Portrait) and **three looks** (Pawnder, Modern, Blizzard). Move it, resize it, choose its layer and pick its tooltip lines in the game's Edit Mode: it snaps to other frames, and each layout remembers its own place.
+- **Your hawks.** With Summon Hawk, each hawk gets a small picture beside the pet frame with its time running out, and a faint one in a fight means you can send another.
 - **It notices things:** eating, fishing, flights, falls, new places, dungeons, bosses, rares, critters, dawn and nightfall, holidays, other players yawning or dancing, other hunters' pets.
 - **Lines that fit the pet.** A crocolisk hisses and swishes its tail, a crab clicks and scuttles, a bird preens. Bond follows loyalty: wary pets keep their distance, devoted ones hug back.
 - **A favourite food.** It grows one from what you feed it, asks for it when hungry, and the PawnderFeed macro uses it when you have some.
@@ -50,7 +51,7 @@ Hunters get a new pet frame whose portrait pops thought bubbles when your pet is
   - music with its own volume, separate from the game's
   - reminders and your own alarms
   - screen wipes (a sweep between screens, a ring tunnel into Breanni's shop, a diagonal wipe from My Style)
-- **Companion Frame** (optional). A small frame for the companion that's out: its portrait in a ring of its needs, one of 12 mood faces and what it's after. It matches your Pawboy's design, or click it in Edit Mode to pick a theme you own and set its size. Hold Shift and drag to move it any time. Click it for Pawboy, or right-click for care.
+- **Companion Frame** (on by default, easy to turn off). A small frame for the companion that's out: its portrait in a ring of its needs, one of 12 mood faces and what it's after. It matches your Pawboy's design, or click it in Edit Mode to pick a theme you own, its size and which layer it sits on. Hold Shift and drag to move it any time. Click it for Pawboy, or right-click for care.
 
 <a id="install"></a>
 <p align="center"><img src="docs/banner_install.png" alt="Install" width="100%"></p>
@@ -68,7 +69,7 @@ You should end up with `AddOns/Pawnder/Pawnder.toc`.
 
 | Command | What it does |
 | --- | --- |
-| `/pawnder` | Open the Pawnder window (`/pawnder help` lists commands) |
+| `/pawnder` | Open or close the Pawnder window (`/pawnder help` lists commands) |
 | `/pawboy` | Open or put away Pawboy (`reset`, `scale <0.5-2>`, `sound on\|off`; `/pawnder pawboy` works too) |
 | `/pawnder tour` | Breanni shows you round Pawboy again |
 | `/pawnder widget` | The Companion Frame (`on`, `off`, `reset`, `scale <0.5-2>`, `thoughts on\|off`) |
@@ -89,7 +90,6 @@ Hunters also have:
 | Command | What it does |
 | --- | --- |
 | `/pawnder on\|off` | Thoughts on or off |
-| `/pawnder unlock\|lock` | The layout editor (in Edit Mode, click the frame for its settings) |
 | `/pawnder style full\|mini\|portrait` | Frame style |
 | `/pawnder theme pawnder\|modern\|blizzard` | Frame look |
 | `/pawnder scale <0.5-2>` / `framescale <0.5-2>` | Bubble size / pet frame size |
@@ -108,10 +108,10 @@ Pawnder's settings are also in Options > AddOns > Pawnder, the AddOns menu at th
 
 - **Controllers are fully supported.** In the window, LB/RB switch tabs, A selects and B goes back. On Pawboy the d-pad picks, A does it and B goes back.
 - **Macros are on purpose.** The Pawnder, Pawboy and hunter macros give you a safe way to put any action anywhere, including adaptive and assistive controllers.
-- **Pawboy steps aside in combat**, going back in your bag so your buttons are yours again. The Companion Frame stays up, but can't be clicked until the fight's over.
+- **Pawboy steps aside in combat**, going back in your bag so your buttons are yours again. The Pawnder window turns see-through and leaves your controls alone (B or the Pawnder macro closes it). The Companion Frame stays up, but can't be clicked until the fight's over.
 - **Public lines wait for you.** The game only lets addons post emotes from a key press, so public lines wait for your next key or button press. They're dropped if they get stale and never go out in combat.
 - **Companions can have nicknames.** WoW Forever can't rename companions, so Pawnder keeps the name: on the Companion Frame, Pawboy, its messages, its tooltip, and when it says hello to other Pawnder users (their tooltips show it too). The name over its head is the game's own and can't change.
-- **Care is gentle.** Needs only change while your companion is out, come back while it naps, and are never low after a long break.
+- **Care is gentle.** Needs only change while your companion is out, come back while it naps, and are never low after a long break. They also pause while you're AFK, in a dungeon or in a raid, and Pawboy shows PAWSED! (Contextual pause in settings, on by default).
 - **It's easy to add your own lines.** They live in `Pawnder_Lines.lua`, `Pawnder_Events.lua` and `Pawnder_Personality.lua`.
 
 <a id="bug"></a>
@@ -128,6 +128,7 @@ Open an issue at [github.com/KellyKP/Pawnder/issues](https://github.com/KellyKP/
   - [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P), used in the shop
 
   Both are under the SIL Open Font License; see `Media/Fredoka-OFL.txt` and `Media/PressStart2P-OFL.txt`.
+- **Edit Mode:** [LibEditMode](https://github.com/p3lim-wow/LibEditMode) by p3lim; its license is in `Libs/LibEditMode/LICENSE.txt`.
 - World of Warcraft and Breanni belong to Blizzard Entertainment. Pawnder is a fan-made addon and isn't affiliated with or endorsed by Blizzard.
 
 <a id="license"></a>

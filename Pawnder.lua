@@ -31,6 +31,8 @@ local DEFAULTS = {
     tip          = { happiness = true, loyalty = true, tp = true, xp = true, diet = true },
     duration     = 4.0,   -- seconds a bubble stays up
     theme        = "pawnder", -- pawnder | modern | blizzard
+    widgetShow   = true,  -- the Companion Frame
+    pauseNeeds   = true,  -- contextual pause: a companion's needs hold still while you're AFK, in a dungeon or in a raid
     matchBlizzard = true, -- 100% = Blizzard pet frame size, following Edit Mode
 }
 
@@ -1643,13 +1645,25 @@ local function SaveCorner()
     else
         db.framePoint = { "SCREEN", sx / ui, (sy - UIParent:GetTop() * UIParent:GetEffectiveScale()) / ui }
     end
+    if NS.edit then NS.edit.Save("pet", db.framePoint) end -- (for this Edit Mode layout)
     PlaceAtScreen(sx, sy)
 end
 
+-- the layer picked in Edit Mode; until then, the player frame's. The thought bubble stays above it.
+hooks.petLayer = function()
+    if InCombatLockdown() then return end
+    local want = db and db.frameLayer
+    if not (NS.edit and NS.edit.IsLayer(want)) then
+        want = PlayerFrame and PlayerFrame.GetFrameStrata and PlayerFrame:GetFrameStrata() or "LOW"
+    end
+    pf:SetFrameStrata(want)
+    holder:SetFrameStrata((want == "HIGH" and "DIALOG") or (want == "DIALOG" and "FULLSCREEN") or "HIGH")
+    return want
+end
 local function PlaceFrame()
     if InCombatLockdown() then return end
     ApplyScale(false)
-    if PlayerFrame and PlayerFrame.GetFrameStrata then pf:SetFrameStrata(PlayerFrame:GetFrameStrata()) end
+    hooks.petLayer()
     local p = db.framePoint
     local ui, s = UIParent:GetEffectiveScale(), pf:GetEffectiveScale()
     pf:ClearAllPoints()
@@ -1690,7 +1704,8 @@ local function HideBlizzardPetFrame()
         PetFrame:HookScript("OnShow", function(self)
             if not UsingPawnder() then return end
             self:SetAlpha(0)
-            if not InCombatLockdown() then self:Hide() end
+            -- (HideBase: Edit Mode's own Hide also rearranges frames snapped to it, which an addon mustn't do)
+            if not InCombatLockdown() then (self.HideBase or self.Hide)(self) end
         end)
         -- Edit Mode frame size for the pet frame: follow it
         hooksecurefunc(PetFrame, "SetScale", function()
@@ -1752,169 +1767,67 @@ function ApplyScale(keepCorner)
 end
 
 ---------------------------------------------------------------------------
--- Layout editing: opens with WoW's Edit Mode (or /pawnder unlock).
--- Drag the frame, pick a style, resize, and choose tooltip lines.
+-- Edit Mode: drag the frame, pick a style, resize it and choose its tooltip lines
+-- (Pawnder_EditMode.lua, LibEditMode). It shows there even without a pet.
 ---------------------------------------------------------------------------
-local editing = false
-local pendingWatch = false
-
--- Anchor by the top-left corner in screen terms, so size and style changes
--- grow and shrink the frame from that corner instead of moving it.
+local Edit = { on = false, watch = false } -- (watch: put its show-with-pet rule back after the fight)
 
 local function SetFrameScale(v)
     db.frameScale = v
     ApplyScale(true)
 end
-
-local EnterEdit, ExitEdit
-do -- editor widgets live in this block
-local overlay = CreateFrame("Frame", nil, pf, "BackdropTemplate")
-overlay:SetAllPoints()
-overlay:SetFrameLevel((pf:GetFrameLevel() or 1) + 30)
-overlay:EnableMouse(true)
-overlay:RegisterForDrag("LeftButton")
-overlay:Hide()
-if overlay.SetBackdrop then
-    overlay:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 2 })
-    overlay:SetBackdropColor(0.25, 0.55, 1, 0.18)
-    overlay:SetBackdropBorderColor(0.35, 0.65, 1, 0.9)
-end
-local overlayLabel = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-overlayLabel:SetPoint("BOTTOM", overlay, "TOP", 0, 3)
-overlayLabel:SetText("Pawnder Pet Frame")
-overlay:SetScript("OnDragStart", function() if not InCombatLockdown() then pf:StartMoving() end end)
-overlay:SetScript("OnDragStop", function()
-    pf:StopMovingOrSizing()
-    SaveCorner()
-end)
-
--- the layout editor: the UI kit's panel, with the Pawnder header
-local K = NS.kit
-local panel = K.Panel("PawnderEditPanel", 240, 300, "Pawnder Pet Frame")
-local body = panel.body
-
--- style picker
-K.Label(body, 14, -10, "Style", 10)
-local styleButtons = {}
-local RefreshPanel
-for i, key in ipairs(STYLE_ORDER) do
-    local b = K.Button(body, SKINS[key].label, 66, false, function()
-        if InCombatLockdown() then return end
-        SaveCorner()
-        db.style = key
-        ApplySkin(key); ApplyScale(true); UpdateAll()
-        RefreshPanel()
-    end)
-    b:SetPoint("TOPLEFT", 14 + (i - 1) * 72, -26)
-    styleButtons[key] = b
+function Edit.Style(key)
+    SaveCorner(); db.style = key
+    ApplySkin(key); ApplyScale(true); UpdateAll()
 end
 
--- size slider
-local sizeLabel = K.Label(body, 14, -58, "", 10)
-local slider = K.Slider(body, 212, 0.5, 2, 0.05, function(_, v)
-    sizeLabel:SetText(("Size: %d%%"):format(math.floor(v * 100 + 0.5)))
-    if not db or InCombatLockdown() then return end
-    if math.abs((db.frameScale or 1) - v) > 0.001 then SetFrameScale(v) end
-end)
-slider:SetPoint("TOPLEFT", 14, -76)
-
--- tooltip lines
-K.Label(body, 14, -104, "Show in tooltip", 10)
-local TIP_LINES = { { "happiness", "Happiness" }, { "loyalty", "Loyalty" }, { "tp", "Training points" },
+NS.petTips = { { "happiness", "Happiness" }, { "loyalty", "Loyalty" }, { "tp", "Training points" },
                     { "xp", "Experience" }, { "diet", "Diet" } }
-local tipChecks = {}
-for i, t in ipairs(TIP_LINES) do
-    local cb = K.Check(body, t[2], function(self) db.tip[t[1]] = self:GetChecked() and true or false end)
-    cb:SetPoint("TOPLEFT", 14 + ((i - 1) % 2) * 108, -122 - math.floor((i - 1) / 2) * 24)
-    tipChecks[t[1]] = cb
-end
-local alwaysBars = K.Check(body, "Always show bar numbers", function(self)
-    db.barTextAlways = self:GetChecked() and true or false; UpdateBarText()
-end)
-alwaysBars:SetPoint("TOPLEFT", 14, -198)
-
-local done = K.Button(body, "Done", 84, true)
-done:SetPoint("BOTTOM", panel, "BOTTOM", 0, 14)
-
-function RefreshPanel()
-    for key, b in pairs(styleButtons) do
-        b:SetPicked(key == db.style)
-    end
-    slider:SetValue(db.frameScale)
-    sizeLabel:SetText(("Size: %d%%"):format(math.floor(db.frameScale * 100 + 0.5)))
-    for key, cb in pairs(tipChecks) do cb:SetChecked(db.tip[key]) end
-    alwaysBars:SetChecked(db.barTextAlways)
-end
-
--- Place the panel beside the frame once, when editing starts. It's pinned
--- to the screen (not the frame), so resizing never moves it; drag to move.
-local function PositionPanel()
-    panel:ClearAllPoints()
-    local r, l, t = pf:GetRight(), pf:GetLeft(), pf:GetTop()
-    if not (r and l and t) then panel:SetPoint("CENTER", UIParent, "CENTER", 200, 0) return end
-    local k = pf:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    if r * k + 260 < UIParent:GetWidth() then
-        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", r * k + 16, t * k)
-    else
-        panel:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", l * k - 16, t * k)
-    end
-end
-
--- Like Blizzard's frames: in Edit Mode the frame shows its blue outline, and its settings
--- open when you click it (yellow while selected). /pawnder unlock and "Move frame..."
--- (no Edit Mode around it) open them straight away.
-local selected, inEditMode = false, false
-local function Select(on)
-    selected = on and true or false
-    if overlay.SetBackdrop then
-        if selected then
-            overlay:SetBackdropColor(1, 0.82, 0, 0.16); overlay:SetBackdropBorderColor(1, 0.85, 0.1, 1)
-        else
-            overlay:SetBackdropColor(0.25, 0.55, 1, 0.18); overlay:SetBackdropBorderColor(0.35, 0.65, 1, 0.9)
-        end
-    end
-    if selected then
-        RefreshPanel()
-        if not panel:IsShown() then PositionPanel() end
-        panel:Show()
-        if hooks.editSelect then pcall(hooks.editSelect, "pet") end
-    else
-        panel:Hide()
-    end
-end
-overlay:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then Select(true) end end)
--- picking one of Blizzard's frames (or the Companion Frame) lets go of ours
-do
-    local prev = hooks.editSelect
-    hooks.editSelect = function(who)
-        if prev then pcall(prev, who) end
-        if who ~= "pet" and selected then Select(false) end
-    end
-end
-if EditModeManagerFrame and hooksecurefunc then
-    pcall(hooksecurefunc, EditModeManagerFrame, "SelectSystem", function() if selected then Select(false) end end)
-end
-
-function EnterEdit(fromEditMode)
-    if editing or InCombatLockdown() or not db or not UsingPawnder() then return end
-    editing = true
-    inEditMode = fromEditMode and true or false
+function Edit.Enter()
+    if Edit.on or InCombatLockdown() or not db or not UsingPawnder() then return end
+    Edit.on = true
     pcall(UnregisterUnitWatch, pf)
-    pf:Show() -- visible for editing even without a pet
-    overlay:Show()
-    Select(not inEditMode)
+    pf:Show()
 end
-
-function ExitEdit()
-    if not editing then return end
-    editing = false
-    inEditMode = false
-    Select(false)
-    overlay:Hide()
+function Edit.Exit()
+    if not Edit.on then return end
+    Edit.on = false
     if not UsingPawnder() then return end
-    if InCombatLockdown() then pendingWatch = true else RegisterUnitWatch(pf) end
+    if InCombatLockdown() then Edit.watch = true else RegisterUnitWatch(pf) end
 end
-done:SetScript("OnClick", function() NS.uiSound("click"); if inEditMode then Select(false) else ExitEdit() end end)
+hooks.setupEditMode = function()
+    local E = NS.edit
+    if not E or not E.lib then return end
+    local styles = {}
+    for i, key in ipairs(STYLE_ORDER) do styles[i] = { SKINS[key].label, key } end
+    local settings = {
+        E.Steps("Style", "How much the frame shows.", "full", styles, function() return db.style end,
+            function(v) if not InCombatLockdown() then Edit.Style(v) end end),
+        E.Percent("Size", function() return db.frameScale end, function(v) if not InCombatLockdown() then SetFrameScale(v) end end),
+        E.Layer("LOW", function() return db.frameLayer or pf:GetFrameStrata() end,
+            function(v) if not InCombatLockdown() then db.frameLayer = v; hooks.petLayer() end end),
+        E.Check("Always show bar numbers", "Otherwise numbers show when you hover the frame.", false,
+            function() return db.barTextAlways end, function(v) db.barTextAlways = v; UpdateBarText() end),
+    }
+    settings[#settings + 1] = E.Check("Show your hawks", "Summon Hawk: each hawk's time left, beside the frame.", true,
+        function() return db.hawks ~= false end, function(v) db.hawks = v; if NS.hawks then NS.hawks.Update() end end)
+    for _, t in ipairs(NS.petTips) do
+        settings[#settings + 1] = E.Check("Tooltip: " .. t[2]:lower(), nil, true,
+            function() return db.tip[t[1]] end, function(v) db.tip[t[1]] = v end)
+    end
+    E.Add("pet", pf, { name = "Pawnder Pet Frame", default = { point = "TOPLEFT", x = 40, y = -130 },
+        get = function() return db.framePoint end,
+        load = function(place) db.framePoint = place; PlaceFrame() end,
+        moved = SaveCorner, settings = settings })
+    E.On("enter", Edit.Enter)
+    E.On("exit", function()
+        Edit.Exit()
+        C_Timer.After(0.2, function() -- Edit Mode re-applies its layout on exit
+            HideBlizzardPetFrame()
+            if db and db.matchBlizzard then pcall(ApplyScale, true) end
+        end)
+    end)
+    if E.Active() then Edit.Enter() end
 end
 
 -- Pawnder's frame or Blizzard's: switch live (out of combat)
@@ -1922,10 +1835,10 @@ local function ApplyFrameMode()
     if InCombatLockdown() or not db then return end
     if UsingPawnder() then
         HideBlizzardPetFrame()
-        if not editing then RegisterUnitWatch(pf) end
+        if not Edit.on then RegisterUnitWatch(pf) end
         ApplyScale(false)
     else
-        ExitEdit()
+        Edit.Exit()
         pcall(UnregisterUnitWatch, pf)
         pf:Hide()
         ShowBlizzardPetFrame()
@@ -1941,20 +1854,6 @@ local function SetTheme(theme)
     if hooks.skin then pcall(hooks.skin) end
     Print("theme: " .. theme .. ".")
 end
-
--- Follow WoW's own Edit Mode when it exists
-if EventRegistry and EventRegistry.RegisterCallback then
-    pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Enter", function() EnterEdit(true) end, panel)
-    pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", function()
-        ExitEdit()
-        C_Timer.After(0.2, function() -- Edit Mode re-applies its layout on exit
-            HideBlizzardPetFrame()
-            if db and db.matchBlizzard then pcall(ApplyScale, true) end
-        end)
-    end, panel)
-end
-
-
 
 ---------------------------------------------------------------------------
 -- Chatter / idle ticker
@@ -2050,7 +1949,7 @@ function handlers.PET_UI_UPDATE() CheckHappiness(); CheckLoyalty(); CheckLevel()
 function handlers.PET_BAR_UPDATE() CheckPetBar(); UpdateStance() end
 function handlers.PET_ATTACK_START() petAttacking = true; UpdateRing(); Think("attack") end
 function handlers.PET_ATTACK_STOP() petAttacking = false; UpdateRing() end
-function handlers.PLAYER_REGEN_DISABLED() ExitEdit(); UpdateRing(); if HasLivePet() then Think("alert") end end
+function handlers.PLAYER_REGEN_DISABLED() if Edit.on then NS.edit.Deselect(); Edit.Exit() end; UpdateRing(); if HasLivePet() then Think("alert") end end
 function handlers.LOSS_OF_CONTROL_ADDED() if HasLivePet() then Think("dizzy") end end
 
 function handlers.PLAYER_REGEN_ENABLED()
@@ -2561,14 +2460,6 @@ local Tools = {}
         end
     end
 
-    function Tools.OpenMacros()
-        if InCombatLockdown() then return end
-        if not (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_MacroUI")) and UIParentLoadAddOn then
-            pcall(UIParentLoadAddOn, "Blizzard_MacroUI")
-        end
-        if ShowMacroFrame then pcall(ShowMacroFrame) end
-    end
-
     function Tools.RefreshAll()
         pcall(Tools.CheckGuard, false)
         pcall(Tools.UpdateMacros)
@@ -2771,6 +2662,13 @@ local function BuildSettingsPage(forWindow)
         end
     end
 
+    local function PauseRow(x, y)
+        Check("Contextual pause", x, y, function() return db.pauseNeeds end,
+            function(v) if NS.care then NS.care.Tick() end; db.pauseNeeds = v; if hooks.windowChanged then pcall(hooks.windowChanged) end end,
+            "Holds your companion's needs still when you're too busy to look after it, or not there at all. They carry on where they were afterwards, and Pawboy takes a break too.")
+        local note = Label(page, "Your companion's needs hold still while you're AFK, in a dungeon or in a raid.", "GameFontDisableSmall", x + 28, y - 26)
+        note:SetWidth(272)
+    end
     local L, R = 16, 340
     if not IsHunter() then
         blurb:SetText("Companion pets that keep you company, and hunters' pets to make friends with.")
@@ -2781,19 +2679,20 @@ local function BuildSettingsPage(forWindow)
             function(v) if NS.setCare then NS.setCare(v) else db.careOff = not v or nil end end,
             "The little game: needs, moods and looking after your companions, the Companion Frame and Pawboy. Off: your companions still have their pages, react to you and make memories.")
         Check("Show Companion Frame", L, -156, function() return db.widgetShow end, function(v) db.widgetShow = v; W() end,
-            "A little card for the companion that's out: its portrait, mood and needs. Click it for Pawboy, right-click to look after it. Hides in combat.")
-        Check("Show its thoughts", L + 150, -156, function() return db.widgetThoughts ~= false end, function(v) db.widgetThoughts = v; W() end)
-        Check("Window sounds", L, -204, function() return db.windowSound ~= false end, function(v) db.windowSound = v end,
+            "A little card for the companion that's out: its portrait, mood and needs. Click it for Pawboy, right-click to look after it. In combat it stays up but can't be clicked.")
+        Check("Show its thoughts", L, -180, function() return db.widgetThoughts ~= false end, function(v) db.widgetThoughts = v; W() end)
+        Check("Window sounds", L, -228, function() return db.windowSound ~= false end, function(v) db.windowSound = v end,
             "Soft little sounds as you use this window: opening and closing it, tabs, picking from the list, buttons and ticks.")
-        Check("Bring your companion back", L, -180, function() return db.careAutoSummon ~= false end,
+        Check("Bring your companion back", L, -204, function() return db.careAutoSummon ~= false end,
             function(v) db.careAutoSummon = v; if hooks.windowChanged then pcall(hooks.windowChanged) end end,
             "When no companion is out (after a loading screen, a flight or dying), your next button press takes out the last one you had. Put it away yourself and it stays home.")
+        PauseRow(L, -252)
         -- tools ---------------------------------------------------------------
         Section("Tools", R, -104, 300)
         MacroRow({ "macroWindow", "Pawnder macro", "Opens and closes the Pawnder window." }, R, -132)
         MacroRow({ "macroPawboy", "Pawboy macro", "Opens and closes Pawboy, the little handheld with your companion on it." }, R, -166)
         local chatNote = page:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-        chatNote:SetPoint("TOPLEFT", L, -236)
+        chatNote:SetPoint("TOPLEFT", L, -312)
         chatNote:SetWidth(300); chatNote:SetJustifyH("LEFT")
         chatNote:SetText("Where your companions speak, and how often: the Personality & Chat tab.")
         local note = page:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
@@ -2847,7 +2746,7 @@ local function BuildSettingsPage(forWindow)
         name:SetText(SKINS[key].label)
         card:SetScript("OnClick", function()
             if db.theme == "blizzard" or not OutOfCombat() then return end
-            SaveCorner(); db.style = key; ApplySkin(key); ApplyScale(true); UpdateAll()
+            Edit.Style(key)
             RefreshAll()
         end)
         OnRefresh(function()
@@ -2869,11 +2768,10 @@ local function BuildSettingsPage(forWindow)
         "At 100%, Pawnder's frame is as big as Blizzard's pet frame, and follows the size you give it in Edit Mode.")
     Check("Always show bar numbers", L, -338, function() return db.barTextAlways end,
         function(v) db.barTextAlways = v; UpdateBarText() end, "Otherwise numbers show when you hover the frame.")
-    Button("Move frame...", L + 4, -370, 140, function()
-        if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
-        if not OutOfCombat() then return end
-        EnterEdit()
-    end)
+    Label(page, "To move it: Esc > Edit Mode, then click the frame.", "GameFontDisableSmall", L + 4, -392)
+    Check("Show your hawks", L, -364, function() return db.hawks ~= false end,
+        function(v) db.hawks = v; if NS.hawks then NS.hawks.Update() end end,
+        "Summon Hawk: each hawk gets a small picture beside the pet frame with its time running out. In a fight, a faint one means you can send another.")
 
     Section("Tools", L, -412, 300)
     local toolChecks = {
@@ -2933,9 +2831,7 @@ local function BuildSettingsPage(forWindow)
 
 
     Section("Tooltip shows", R, -386, 300)
-    local tips = { { "happiness", "Happiness" }, { "loyalty", "Loyalty" }, { "tp", "Training points" },
-                   { "xp", "Experience" }, { "diet", "Diet" } }
-    for i, t in ipairs(tips) do
+    for i, t in ipairs(NS.petTips) do
         Check(t[2], R + ((i - 1) % 2) * 150, -414 - math.floor((i - 1) / 2) * 24,
             function() return db.tip[t[1]] end, function(v) db.tip[t[1]] = v end)
     end
@@ -2947,26 +2843,27 @@ local function BuildSettingsPage(forWindow)
         function(v) if NS.setCare then NS.setCare(v) else db.careOff = not v or nil end end,
         "The little game: needs, moods and looking after your companions, the Companion Frame and Pawboy. Off: your companions still have their pages, react to you and make memories, just like your hunter pet.")
     Check("Show Companion Frame", R, -618, function() return db.widgetShow end, function(v) db.widgetShow = v; W() end,
-        "A little card for the companion that's out: its portrait, mood and needs. Click it for Pawboy, right-click to look after it. Hides in combat.")
-    Check("Show its thoughts", R + 150, -618, function() return db.widgetThoughts ~= false end, function(v) db.widgetThoughts = v; W() end)
-    Check("Bring your companion back", R, -642, function() return db.careAutoSummon ~= false end,
+        "A little card for the companion that's out: its portrait, mood and needs. Click it for Pawboy, right-click to look after it. In combat it stays up but can't be clicked.")
+    Check("Show its thoughts", R, -642, function() return db.widgetThoughts ~= false end, function(v) db.widgetThoughts = v; W() end)
+    Check("Bring your companion back", R, -666, function() return db.careAutoSummon ~= false end,
         function(v) db.careAutoSummon = v; if hooks.windowChanged then pcall(hooks.windowChanged) end end,
         "When no companion is out (after a loading screen, a flight or dying), your next button press takes out the last one you had. Put it away yourself and it stays home.")
+
+    PauseRow(R, -690)
 
     end -- (hunter layout)
 
     -- reset -----------------------------------------------------------------
     local function ResetNow()
         if InCombatLockdown() then return end
-        ResetCharSettings() -- (this character's settings; CareCoins, what they bought and pets' memories stay)
-        if IsHunter() then ApplySkin(db.style); ApplyFrameMode(); PlaceFrame(); UpdateAll() end
+        hooks.resetSettings()
         RefreshAll(); Tools.RefreshAll()
-        if hooks.widgetChanged then pcall(hooks.widgetChanged) end
     end
     local hunter = IsHunter()
     if hunter then
         local macroNote = page:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
         macroNote:SetPoint("TOPLEFT", L, -648)
+        macroNote:SetWidth(300); macroNote:SetJustifyH("LEFT") -- (wraps in its own column)
         macroNote:SetText("Drag a macro's icon onto your action bar. Pawnder keeps them up to date.")
     end
 
@@ -2989,7 +2886,6 @@ local function BuildSettingsPage(forWindow)
 
     settingsCategory = Settings.RegisterCanvasLayoutCategory(page, "Pawnder")
     Settings.RegisterAddOnCategory(settingsCategory)
-    if hooks.settingsBuilt then pcall(hooks.settingsBuilt, settingsCategory) end
 end
 
 hooks.buildSettingsPage = function() return BuildSettingsPage(true) end
@@ -3001,10 +2897,8 @@ BINDING_HEADER_PAWNDER = "Pawnder"
 BINDING_NAME_PAWNDER_TOGGLE = "Open or close the Pawnder window"
 
 function Pawnder_OnCompartmentClick()
-    if hooks.openWindow then
-        hooks.openWindow()
-    elseif settingsCategory and Settings and Settings.OpenToCategory then
-        Settings.OpenToCategory(settingsCategory:GetID())
+    if hooks.toggleWindow then
+        hooks.toggleWindow()
     else
         SlashCmdList.PAWNDER("")
     end
@@ -3030,8 +2924,9 @@ fe:SetScript("OnEvent", function(_, event, unit)
     elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
         C_Timer.After(0.1, function() if not InCombatLockdown() then PlaceFrame() end end)
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if pendingWatch then pendingWatch = false; if UsingPawnder() then RegisterUnitWatch(pf) end end
+        if Edit.watch then Edit.watch = false; if UsingPawnder() then RegisterUnitWatch(pf) end end
         PlaceFrame(); HideBlizzardPetFrame()
+        if NS.edit and NS.edit.Active() then Edit.Enter() end -- (still in Edit Mode after the fight)
     elseif event == "UNIT_PET" then
         if unit == "player" then petDiets = {}; UpdateAll(); HideBlizzardPetFrame() end
     else UpdateAll() end
@@ -3050,6 +2945,15 @@ ResetCharSettings = function()
     wipe(PawnderCharDB); PawnderCharDB.version = CHAR_VERSION
     PawnderCharDB.welcomed, PawnderCharDB.welcomedCompanions = true, true -- (no welcome again)
     CopyDefaults(DEFAULTS, PawnderCharDB)
+end
+-- this character's settings back to how they started, and everything on screen with them
+-- (CareCoins, what they bought and pets' memories stay)
+hooks.resetSettings = function()
+    ResetCharSettings()
+    if IsHunter() then ApplySkin(db.style); ApplyFrameMode(); PlaceFrame(); UpdateAll() end
+    if NS.hawks then NS.hawks.Update() end
+    if hooks.widgetReset then pcall(hooks.widgetReset) end
+    if hooks.widgetChanged then pcall(hooks.widgetChanged) end
 end
 local function CopyDeep(v)
     if type(v) ~= "table" then return v end
@@ -3138,6 +3042,7 @@ local function Init()
     PlaceFrame()
     HookBlizzardTooltip()
     ApplyFrameMode() -- Pawnder's frame (shown with your pet) or Blizzard's
+    hooks.setupEditMode()
     UpdateAll()
 
     for _, ev in ipairs({ "UNIT_PET", "PET_UI_UPDATE", "PET_BAR_UPDATE", "PET_ATTACK_START",
@@ -3193,7 +3098,7 @@ local HUNTER_ONLY = { on = true, off = true, test = true, think = true, unlock =
     theme = true, blizzard = true, petinfo = true, cheat = true, guard = true, feed = true }
 local function CompanionHelp()
     Print("commands:")
-    print("  /pawnder - open the Pawnder window (/pawnder help for this list)")
+    print("  /pawnder - open or close the Pawnder window (/pawnder help for this list)")
     print("  /pawboy - open or put away Pawboy (also /pawnder pawboy)")
     print("  /pawnder tour - Breanni shows you round Pawboy again")
     print("  /pawnder widget on | off | reset - the Companion Frame")
@@ -3214,7 +3119,7 @@ local function Help()
     print("  /pawnder on | off - turn thoughts on or off")
     print("  /pawnder test [diet | moods] - show every bubble in a set once")
     print("  /pawnder think <name> - show one thought (e.g. hungry, levelup, loyalty)")
-    print("  /pawnder unlock | lock - open or close the layout editor (in Edit Mode, click the frame)")
+    print("  Move and size the pet frame in the game's Edit Mode (Esc > Edit Mode): click it there")
     print("  /pawnder style full | mini | portrait - frame style")
     print("  /pawnder scale <0.5-2> - bubble size")
     print("  /pawnder framescale <0.5-2> - pet frame size")
@@ -3224,7 +3129,7 @@ local function Help()
     print("  /pawnder chat reactions frame | personal | public - where its reactions to /pet, /hug... go")
     print("  /pawnder talk quiet | calm | normal | chatty - how often the pet speaks up")
     print("  /pawnder stats - your pet's history")
-    print("  /pawnder - open the Pawnder window (/pawnder help for this list)")
+    print("  /pawnder - open or close the Pawnder window (/pawnder help for this list)")
     print("  /pawnder welcome - show the welcome page again")
     print("  /pawnder pad auto | xbox | playstation | nintendo - controller button symbols")
     print("  /pawnder theme pawnder | modern | blizzard - frame look")
@@ -3247,7 +3152,10 @@ SlashCmdList.PAWNDER = function(msg)
         if which == "chatter" or which == "reactions" then cmd, arg = "chat_" .. which, rest end
     end
 
-    if (cmd == "" or cmd == "window" or cmd == "pet" or cmd == "open") and hooks.openWindow then
+    if cmd == "" and hooks.toggleWindow then -- (and what the Pawnder macro runs: open, or put away)
+        hooks.toggleWindow()
+        return
+    elseif (cmd == "" or cmd == "window" or cmd == "pet" or cmd == "open") and hooks.openWindow then
         hooks.openWindow(cmd == "pet" and "pet" or nil)
         return
     elseif cmd == "help" then
@@ -3279,10 +3187,8 @@ SlashCmdList.PAWNDER = function(msg)
             table.sort(keys)
             Print("thoughts: " .. table.concat(keys, ", "))
         end
-    elseif cmd == "unlock" then
-        EnterEdit()
-    elseif cmd == "lock" then
-        ExitEdit()
+    elseif cmd == "unlock" or cmd == "lock" then -- (the old way to move it)
+        Print("move the pet frame in the game's Edit Mode: Esc > Edit Mode, then click the frame.")
     elseif cmd == "scale" then
         local n = tonumber(arg)
         if n then db.scale = math.min(2, math.max(0.5, n)); holder:SetScale(db.scale) end
@@ -3301,7 +3207,7 @@ SlashCmdList.PAWNDER = function(msg)
         Print("chatter " .. (db.chatter and ("on, about every " .. db.chatterRate .. "s") or "off") .. ".")
     elseif cmd == "style" and SKINS[arg] then
         if InCombatLockdown() then Print("try again after combat.") return end
-        SaveCorner(); db.style = arg; ApplySkin(arg); ApplyScale(true); UpdateAll()
+        Edit.Style(arg)
         Print("frame style: " .. SKINS[arg].label .. ".")
     elseif (cmd == "chat" or cmd == "chat_chatter" or cmd == "chat_reactions") and (arg == "off" or arg == "frame" or arg == "on"
             or arg == "me" or arg == "personal" or arg == "private" or arg == "public" or arg == "everyone") then
@@ -3319,9 +3225,7 @@ SlashCmdList.PAWNDER = function(msg)
         SetTheme(arg == "show" and "blizzard" or "pawnder")
     elseif cmd == "reset" then
         if InCombatLockdown() then Print("try again after combat.") return end
-        ResetCharSettings() -- (this character's settings; CareCoins, what they bought and pets' memories stay)
-        if IsHunter() then PlaceFrame() end
-        if hooks.widgetChanged then pcall(hooks.widgetChanged) end
+        hooks.resetSettings()
         Print("settings reset for this character.")
     elseif cmd == "petinfo" then
         Print("what the game reports for your pet:")

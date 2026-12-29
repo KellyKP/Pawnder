@@ -757,7 +757,7 @@ local function BuildCompanionPage(container)
             b.bar:SetAlpha(a); b.bg:SetAlpha(off and 0 or 1); b.word:SetAlpha(a); b.label:SetAlpha(off and 0 or 1)
         end
         offNote:SetText(off and "Care is off. Your companions just keep you company." or "")
-        needsNote:SetText(off and "" or (active and "" or "Frozen while it's put away"))
+        needsNote:SetText(off and "" or (not active and "Frozen while it's put away" or (CARE.Paused() and ("Paused: " .. CARE.Paused())) or ""))
 
         for _, b in ipairs(careButtons) do
             if off then b:SetUsable(false, "Care is off")
@@ -1847,11 +1847,39 @@ local function OnPadButton(btn)
     end
 end
 
+-- While it's open the controller drives the window. In a fight it's yours, open or not: a frame of
+-- its own takes the buttons, and it's hidden for as long as the fight lasts (hidden, it can't take any).
+local fight, pad = false, nil
+local FIGHT_ALPHA = 0.4 -- (and it fades, so you can see what you're fighting)
+-- B still closes the window mid-fight: this one only listens, and every button goes on to the game
+-- too. How buttons pass through can't be set in combat, so it's made ready at login (or after the
+-- fight you logged into); until then it stays hidden, or it would take the buttons.
+local fightEar, earReady = CreateFrame("Frame", nil, UIParent), false
+fightEar:Hide()
+fightEar:SetAllPoints(UIParent)
+local function ReadyEar()
+    if earReady or InCombatLockdown() or not (fightEar.SetPropagateKeyboardInput and fightEar.EnableGamePadButton) then return end
+    fightEar:SetPropagateKeyboardInput(true)
+    fightEar:EnableGamePadButton(true)
+    earReady = true
+end
+fightEar:RegisterEvent("PLAYER_LOGIN"); fightEar:RegisterEvent("PLAYER_REGEN_ENABLED")
+fightEar:SetScript("OnEvent", ReadyEar)
+fightEar:SetScript("OnGamePadButtonDown", function(_, btn)
+    if btn == "PAD2" and win and win:IsShown() then win:Hide() end
+end)
+hooks.fightEar = fightEar -- (for the tests)
+
 local function CaptureGamePad(on)
-    if not win then return end
-    if on and InCombatLockdown() then return end
-    if win.EnableGamePadButton then pcall(win.EnableGamePadButton, win, on) end
-    if win.EnableGamePadStick then pcall(win.EnableGamePadStick, win, on) end
+    if not pad then return end
+    fightEar:SetShown(earReady and fight and not on and win:IsShown() and true or false)
+    if on and not InCombatLockdown() then
+        if pad.EnableGamePadButton then pcall(pad.EnableGamePadButton, pad, true) end
+        if pad.EnableGamePadStick then pcall(pad.EnableGamePadStick, pad, true) end
+        pad:Show()
+    else
+        pad:Hide()
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -1875,7 +1903,7 @@ local function Build()
     local pos = db.windowPos
     if pos then win:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else win:SetPoint("CENTER") end
     win:Hide()
-    if UISpecialFrames then table.insert(UISpecialFrames, "PawnderWindow") end
+    NS.kit.Esc(win)
 
     -- a night scene (a tree and a bunny, the moon and a cat, a castle on the hills), a
     -- little see-through like the old leather, with a fine grain of noise over it; its
@@ -2129,12 +2157,16 @@ local function Build()
     outline:Hide()
 
     -- controller
-    win:SetScript("OnGamePadButtonDown", function(_, btn)
+    pad = CreateFrame("Frame", nil, win)
+    pad:SetAllPoints(win)
+    pad:Hide()
+    win.pad = pad
+    pad:SetScript("OnGamePadButtonDown", function(_, btn)
         if hooks.flushPublic then pcall(hooks.flushPublic) end
         pcall(OnPadButton, btn)
     end)
     local stickY = 0
-    win:SetScript("OnGamePadStick", function(_, stick, _, y)
+    pad:SetScript("OnGamePadStick", function(_, stick, _, y)
         if stick == "Right" or stick == "Camera" or stick == "Look" then stickY = y or 0 end
     end)
     win:SetScript("OnUpdate", function(_, elapsed)
@@ -2146,8 +2178,10 @@ local function Build()
     end)
     win:SetScript("OnShow", function()
         UISound("open")
-        CaptureGamePad(true)
-        SetPadMode(PadAvailable() and true or false)
+        fight = InCombatLockdown() and true or false
+        win:SetAlpha(fight and FIGHT_ALPHA or 1)
+        CaptureGamePad(not fight)
+        SetPadMode(not fight and PadAvailable() and true or false)
     end)
     win:SetScript("OnHide", function()
         UISound("close")
@@ -2157,8 +2191,15 @@ local function Build()
     end)
     win:SetScript("OnMouseDown", function() if padMode then SetPadMode(false) end end)
     for _, e in ipairs({ "GAME_PAD_ACTIVE_CHANGED", "GAME_PAD_CONNECTED", "GAME_PAD_DISCONNECTED" }) do pcall(win.RegisterEvent, win, e) end
-    win:SetScript("OnEvent", function()
-        if win:IsShown() then SetPadMode(PadAvailable() and true or false) end
+    win:RegisterEvent("PLAYER_REGEN_DISABLED"); win:RegisterEvent("PLAYER_REGEN_ENABLED")
+    win:SetScript("OnEvent", function(_, e)
+        if e == "PLAYER_REGEN_DISABLED" or e == "PLAYER_REGEN_ENABLED" then
+            fight = e == "PLAYER_REGEN_DISABLED"
+            stickY = 0
+            win:SetAlpha(fight and FIGHT_ALPHA or 1)
+            if win:IsShown() then CaptureGamePad(not fight) end
+        end
+        if win:IsShown() then SetPadMode(not fight and PadAvailable() and true or false) end
     end)
 end
 
@@ -2316,7 +2357,7 @@ ShowTab = function(key)
         if not pages.settingsPage and hooks.buildSettingsPage then
             local ok, page = pcall(hooks.buildSettingsPage)
             if ok and page then
-                page:SetSize(660, 690)
+                page:SetSize(660, 760)
                 pages.settings:SetScrollChild(page)
                 pages.settingsPage = page
             end

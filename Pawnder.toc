@@ -14,8 +14,12 @@
 ## AddonCompartmentFuncOnEnter: Pawnder_OnCompartmentEnter
 ## AddonCompartmentFuncOnLeave: Pawnder_OnCompartmentLeave
 
+Libs\LibEditMode\namespaced.lua
+Libs\LibEditMode\embed.xml
+
 Pawnder_Core.lua
 Pawnder_UI.lua
+Pawnder_EditMode.lua
 Pawnder_Icons.lua
 Pawnder_Lines.lua
 Pawnder_EventLines.lua
@@ -34,3 +38,4 @@ Pawnder_ShopArt.lua
 Pawnder_Widget.lua
 Pawnder_Voice.lua
 Pawnder_Shop.lua
+Pawnder_Hawks.lua

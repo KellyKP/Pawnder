@@ -32,6 +32,19 @@ local function Pace()
     return PACES[p] and p or (p == "off" and "off" or "relaxed")
 end
 
+-- Contextual pause: needs hold still while you're AFK, in a dungeon or in a raid (one switch, in
+-- settings and in Pawboy's). Returns why it's paused ("AFK", "in a dungeon", "in a raid"), or nil.
+local function Paused()
+    local db = DB()
+    if not (db and db.pauseNeeds) then return nil end
+    local kind = IsInInstance and Str((select(2, IsInInstance())))
+    if kind == "party" then return "in a dungeon" end
+    if kind == "raid" then return "in a raid" end
+    local afk = UnitIsAFK and UnitIsAFK("player")
+    if not IsSecret(afk) and afk then return "AFK" end
+    return nil
+end
+
 ---------------------------------------------------------------------------
 -- What it thinks. %n is its name. No narrator: just what it does.
 ---------------------------------------------------------------------------
@@ -197,6 +210,10 @@ local function Tick()
     if mins > 0 then
         local pace = PACES[Pace()]
         local resting = IsResting and IsResting()
+        local paused = Paused()
+        if paused then -- (a treat's slow spell waits too)
+            for _, sl in pairs(k.slow or {}) do if sl.u and sl.u > now then sl.u = sl.u + mins * 60 end end
+        end
         for _, n in ipairs(NEEDS) do
             local rate = 100 / DRAIN[n] * pace
             -- a good treat slows that need for a while (Pawnder_Wallet.lua)
@@ -205,7 +222,8 @@ local function Tick()
                 if now < (sl.u or 0) then rate = rate * (sl.f or 1) else k.slow[n] = nil end
             end
             if n == "fun" and resting then rate = rate * 0.5 end
-            if n == "energy" and resting then rate = -1.5 end -- towns and inns are restful
+            if paused then rate = 0 end
+            if n == "energy" and resting then rate = -1.5 end -- towns and inns are restful (paused or not)
             k[n] = Clamp((k[n] or 0) - rate * mins)
         end
     end
@@ -524,7 +542,7 @@ end
 ---------------------------------------------------------------------------
 NS.care = {
     NEEDS = NEEDS, Care = Care, Word = Word, MoodWord = MOOD_WORD, MoodColor = MOOD_COLOR, MoodIcon = MOOD_ICON,
-    Pace = Pace, PaceLabel = PACE_LABEL,
+    Pace = Pace, PaceLabel = PACE_LABEL, Paused = Paused,
     CyclePace = function()
         local db = DB()
         local cur, i = Pace(), 1

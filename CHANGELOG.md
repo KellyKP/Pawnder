@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.1
+
+### New
+- **Contextual pause:** your companion's needs hold still while you're AFK, in a dungeon or in a raid, and carry on where they were afterwards. Pawboy shows a floating PAWSED! until then, and the Companion Frame gets a little pause badge. It's on by default; turn it off in Pawnder's settings or Pawboy's.
+- **Your hawks on the pet frame:** with Summon Hawk, each hawk gets a small picture beside the pet frame with its time running out. In a fight, a faint one means you can send another. Turn it off in settings or Edit Mode.
+- **Layers:** choose what the pet frame and the Companion Frame sit in front of or behind, in Edit Mode.
+
+### Changed
+- **The Companion Frame is on by default.** If you've turned it off before, it stays off.
+- **Edit Mode, done properly:** the pet frame and the Companion Frame now use LibEditMode, so they snap to other frames, show their exact position, have a reset button, and remember a place for each Edit Mode layout. This replaces `/pawnder unlock`.
+- **Grudges are personal now.** Your pet holds a grudge against one gang or tribe (the Defias Brotherhood, the Riverpaw gnolls) or one enemy by name, instead of a whole kind of creature like "humanoids". Old grudges against whole kinds are let go.
+
+### Fixed
+- **The Pawnder window never takes your controller in a fight,** whether it was open already or you opened it by accident. B closes it, and it turns see-through until the fight is over.
+- **The Pawnder macro, `/pawnder` and the minimap menu close the window too,** not just open it.
+- With Forever's controller UI on, closing Pawnder's windows or changing its frames in Edit Mode no longer makes the game say Pawnder was "blocked from an action".
+- `/pawnder reset` now does everything the Reset button does, and both put the Companion Frame back in its usual place.
+- With public emotes on, a `/reload` in the middle of a fight can't leave Pawnder holding on to your keyboard.
+- Settings no longer overlap in the Companions and Tools sections.
+- Sleepy pets no longer tack a yawn onto the end of a two-sentence line.
+
 ## 1.0.0
 
 First public release.
